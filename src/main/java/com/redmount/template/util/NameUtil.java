@@ -1,12 +1,43 @@
 package com.redmount.template.util;
 
-import com.google.common.base.CaseFormat;
 import com.redmount.template.core.exception.ServiceException;
 import org.apache.commons.lang3.StringUtils;
 
 import java.net.URL;
 
 public class NameUtil {
+
+    /**
+     * 小驼峰转下划线.
+     * <p>
+     * 原实现依赖 Guava 的 {@code CaseFormat.LOWER_CAMEL.to(LOWER_UNDERSCORE, s)},
+     * 为去掉该依赖, 改为本地实现. 对 "adviserPk" -> "adviser_pk", "nickName like '%x%'" -> "nick_name like '%x%'" 等场景行为一致.
+     *
+     * @param source 小驼峰字符串
+     * @return 下划线字符串
+     */
+    public static String toUnderline(String source) {
+        if (StringUtils.isBlank(source)) {
+            return source;
+        }
+        StringBuilder builder = new StringBuilder(source.length() + 4);
+        char[] chars = source.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            char c = chars[i];
+            if (Character.isUpperCase(c)) {
+                boolean hasPrev = builder.length() > 0;
+                boolean prevIsLowerOrDigit = hasPrev && (Character.isLowerCase(chars[i - 1]) || Character.isDigit(chars[i - 1]));
+                if (hasPrev && prevIsLowerOrDigit && builder.charAt(builder.length() - 1) != '_') {
+                    builder.append('_');
+                }
+                builder.append(Character.toLowerCase(c));
+            } else {
+                builder.append(c);
+            }
+        }
+        return builder.toString();
+    }
+
     private static void validateConditionString(String condition) {
         // 单引号个数不匹配
         if (StringUtils.countMatches(condition, "'") % 2 != 0) {
@@ -23,11 +54,11 @@ public class NameUtil {
         StringBuilder stringBuilder = new StringBuilder();
         String[] arr = condition.split("'");
         if (arr.length == 1) {
-            return CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, condition);
+            return toUnderline(condition);
         }
         for (int i = 0; i < arr.length; i++) {
             if (i % 2 == 0) {
-                arr[i] = CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, arr[i]);
+                arr[i] = toUnderline(arr[i]);
                 stringBuilder.append(arr[i]);
             } else {
                 stringBuilder.append('\'');

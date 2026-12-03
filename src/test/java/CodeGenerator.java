@@ -1,4 +1,3 @@
-import com.google.common.base.CaseFormat;
 import freemarker.template.TemplateExceptionHandler;
 import org.apache.commons.lang3.StringUtils;
 import org.mybatis.generator.api.MyBatisGenerator;
@@ -225,7 +224,7 @@ public class CodeGenerator {
             String modelNameUpperCamel = StringUtils.isEmpty(modelName) ? tableNameConvertUpperCamel(tableName) : modelName;
             data.put("baseRequestMapping", modelNameConvertMappingPath(modelNameUpperCamel));
             data.put("modelNameUpperCamel", modelNameUpperCamel);
-            data.put("modelNameLowerCamel", CaseFormat.UPPER_CAMEL.to(CaseFormat.LOWER_CAMEL, modelNameUpperCamel));
+            data.put("modelNameLowerCamel", CaseFormatter.upperCamelToLowerCamel(modelNameUpperCamel));
             data.put("basePackage", BASE_PACKAGE);
 
             File file = new File(PROJECT_PATH + JAVA_PATH + PACKAGE_PATH_CONTROLLER + modelNameUpperCamel + "Controller.java");
@@ -251,11 +250,11 @@ public class CodeGenerator {
     }
 
     private static String tableNameConvertLowerCamel(String tableName) {
-        return CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.LOWER_CAMEL, tableName.toLowerCase());
+        return CaseFormatter.lowerUnderscoreToLowerCamel(tableName.toLowerCase());
     }
 
     private static String tableNameConvertUpperCamel(String tableName) {
-        return CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.UPPER_CAMEL, tableName.toLowerCase());
+        return CaseFormatter.lowerUnderscoreToUpperCamel(tableName.toLowerCase());
 
     }
 
@@ -265,7 +264,7 @@ public class CodeGenerator {
     }
 
     private static String modelNameConvertMappingPath(String modelName) {
-        String tableName = CaseFormat.UPPER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, modelName);
+        String tableName = CaseFormatter.upperCamelToLowerUnderscore(modelName);
         // return tableNameConvertMappingPath(tableName);
         return "/" + tableNameConvertLowerCamel(tableName);
     }

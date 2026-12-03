@@ -7,7 +7,7 @@ import com.redmount.template.base.repo.RTestTeacherTTestClazzMapper;
 import com.redmount.template.base.repo.TestClazzMapper;
 import com.redmount.template.base.repo.TestTeacherMapper;
 import com.redmount.template.core.annotation.RelationData;
-import io.swagger.annotations.ApiModelProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 import java.util.List;
@@ -25,6 +25,6 @@ public class TeacherModel extends TestTeacher {
     private List<ClazzModel> clazzes;
 
     @RelationData(baseDOClass = RTestTeacherTTestClazz.class, isRelation = true)
-    @ApiModelProperty("教师和班级的关系描述数据")
+    @Schema(description = "教师和班级的关系描述数据")
     private RTestTeacherTTestClazz courseData;
 }

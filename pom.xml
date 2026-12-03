@@ -10,17 +10,32 @@
 
     <name>SSM-Template</name>
     <description>a SpringBoot+SpringMVC+MyBatis Template Project</description>
-    <!-- Inherit defaults from Spring Boot -->
+
+    <!-- Spring Boot 4.2 / Spring Framework 7 / Jakarta EE 11 -->
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>2.1.9.RELEASE</version>
+        <version>4.2.0</version>
+        <relativePath/>
     </parent>
 
     <properties>
+        <java.version>25</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
-        <java.version>1.8</java.version>
+
+        <mybatis.starter.version>4.1.0</mybatis.starter.version>
+        <tk.mapper.version>6.0.0</tk.mapper.version>
+        <pagehelper.version>4.1.1</pagehelper.version>
+        <druid.version>1.2.28</druid.version>
+        <jjwt.version>0.13.0</jjwt.version>
+        <springdoc.version>3.2.1</springdoc.version>
+        <fastjson2.version>2.0.66</fastjson2.version>
+        <poi.version>6.0.0</poi.version>
+        <commons.io.version>2.22.0</commons.io.version>
+        <freemarker.version>2.3.34</freemarker.version>
+        <!-- 代码生成器: 2.x 为全新 Builder API, 与项目内生成器代码不兼容, 故停留在 1.x 最后版本 -->
+        <mybatis.generator.version>1.4.2</mybatis.generator.version>
     </properties>
 
     <dependencies>
@@ -32,154 +47,130 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-websocket</artifactId>
         </dependency>
+        <!-- Boot 4 中 starter-aop 已更名为 starter-aspectj -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-aop</artifactId>
+            <artifactId>spring-boot-starter-aspectj</artifactId>
         </dependency>
-        <!-- https://mvnrepository.com/artifact/org.aspectj/aspectjrt -->
-        <dependency>
-            <groupId>org.aspectj</groupId>
-            <artifactId>aspectjrt</artifactId>
-        </dependency>
-        <!--MySQL JDBC驱动-->
-        <dependency>
-            <groupId>mysql</groupId>
-            <artifactId>mysql-connector-java</artifactId>
-            <version>8.0.17</version>
-            <scope>runtime</scope>
-        </dependency>
-        <!--MyBatis 及 插件依赖-->
-        <!--https://mvnrepository.com/artifact/org.mybatis.spring.boot/mybatis-spring-boot-starter-->
-        <dependency>
-            <groupId>org.mybatis.spring.boot</groupId>
-            <artifactId>mybatis-spring-boot-starter</artifactId>
-            <version>2.1.0</version>
-        </dependency>
-        <!-- https://mvnrepository.com/artifact/tk.mybatis/mapper-spring-boot-starter -->
-        <dependency>
-            <groupId>tk.mybatis</groupId>
-            <artifactId>mapper</artifactId>
-            <version>4.1.5</version>
-        </dependency>
-        <!--  redis -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
-        <!-- https://mvnrepository.com/artifact/com.github.pagehelper/pagehelper-spring-boot-starter -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- MySQL 驱动: 坐标由 mysql:mysql-connector-java 变更为 com.mysql:mysql-connector-j -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- MyBatis -->
+        <dependency>
+            <groupId>org.mybatis.spring.boot</groupId>
+            <artifactId>mybatis-spring-boot-starter</artifactId>
+            <version>${mybatis.starter.version}</version>
+        </dependency>
+        <!-- tk.mybatis: 6.x 已迁移至 jakarta.persistence -->
+        <dependency>
+            <groupId>tk.mybatis</groupId>
+            <artifactId>mapper</artifactId>
+            <version>${tk.mapper.version}</version>
+        </dependency>
         <dependency>
             <groupId>com.github.pagehelper</groupId>
-            <artifactId>pagehelper</artifactId>
-            <version>5.1.10</version>
+            <artifactId>pagehelper-spring-boot-starter</artifactId>
+            <version>${pagehelper.version}</version>
         </dependency>
-        <!--MyBatis分页插件结束-->
-        <!--阿里数据库连接池 Druid Spring Boot Starter依赖-->
+
+        <!-- Druid 连接池: Boot 4 下 druid-spring-boot-3-starter 依赖了已迁移包名的 DataSourceProperties,
+             故只引核心包, 由 DataSourceConfigurer 手工装配 -->
         <dependency>
             <groupId>com.alibaba</groupId>
             <artifactId>druid</artifactId>
-            <version>1.1.19</version>
+            <version>${druid.version}</version>
         </dependency>
-        <!--引入JWT依赖,由于是基于Java，所以需要的是java-jwt-->
-        <!-- https://mvnrepository.com/artifact/io.jsonwebtoken/jjwt-root -->
+
+        <!-- JWT: 0.12+ 拆分为 api/impl/jackson 三个坐标, 且 API 与 0.9.x 不兼容 -->
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
-            <artifactId>jjwt</artifactId>
-            <version>0.9.1</version>
+            <artifactId>jjwt-api</artifactId>
+            <version>${jjwt.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-impl</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.jsonwebtoken</groupId>
+            <artifactId>jjwt-jackson</artifactId>
+            <version>${jjwt.version}</version>
+            <scope>runtime</scope>
         </dependency>
 
-<!--        &lt;!&ndash; https://mvnrepository.com/artifact/com.auth0/java-jwt &ndash;&gt;-->
-<!--        <dependency>-->
-<!--            <groupId>com.auth0</groupId>-->
-<!--            <artifactId>java-jwt</artifactId>-->
-<!--            <version>3.8.1</version>-->
-<!--        </dependency>-->
+        <!-- API 文档: springfox 已停止维护且不兼容 Boot 3+, 替换为 springdoc -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
+        </dependency>
 
-        <!--代码生成器依赖 开始-->
+        <!-- JSON: fastjson 1.x 存在反序列化漏洞, 升级到 fastjson2 -->
+        <dependency>
+            <groupId>com.alibaba.fastjson2</groupId>
+            <artifactId>fastjson2</artifactId>
+            <version>${fastjson2.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.fastjson2</groupId>
+            <artifactId>fastjson2-extension-spring6</artifactId>
+            <version>${fastjson2.version}</version>
+        </dependency>
+
+        <!-- Office 文件操作 -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+
+        <!-- 常用工具库 -->
+        <dependency>
+            <groupId>commons-io</groupId>
+            <artifactId>commons-io</artifactId>
+            <version>${commons.io.version}</version>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <scope>provided</scope>
+        </dependency>
+
+        <!-- 代码生成器依赖 (仅测试期使用) -->
         <dependency>
             <groupId>org.freemarker</groupId>
             <artifactId>freemarker</artifactId>
-            <version>2.3.28</version>
+            <version>${freemarker.version}</version>
             <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>org.mybatis.generator</groupId>
             <artifactId>mybatis-generator-core</artifactId>
-            <version>1.3.7</version>
+            <version>${mybatis.generator.version}</version>
             <scope>test</scope>
         </dependency>
-        <!--Office文件操作类开始-->
-        <dependency>
-            <groupId>org.apache.poi</groupId>
-            <artifactId>poi</artifactId>
-            <version>4.1.0</version>
-        </dependency>
-        <!--Office文件操作类结束-->
-        <!--测试工具-->
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
-        <!--公共转码库-->
-        <dependency>
-            <groupId>commons-codec</groupId>
-            <artifactId>commons-codec</artifactId>
-            <version>1.13</version>
-        </dependency>
-        <!--常用工具库-->
-        <!--阿帕奇的字符串工具类等-->
-        <dependency>
-            <groupId>org.apache.commons</groupId>
-            <artifactId>commons-lang3</artifactId>
-            <version>3.9</version>
-        </dependency>
-        <!-- https://mvnrepository.com/artifact/org.apache.directory.studio/org.apache.commons.io -->
-        <!--阿帕奇的文件操作类-->
-        <dependency>
-            <groupId>org.apache.directory.studio</groupId>
-            <artifactId>org.apache.commons.io</artifactId>
-            <version>2.4</version>
-        </dependency>
-        <!--阿里JSON转换器 FastJson依赖-->
-        <dependency>
-            <groupId>com.alibaba</groupId>
-            <artifactId>fastjson</artifactId>
-            <version>1.2.59</version>
-        </dependency>
-        <!--lombok 省略各种 set get 的一个插件 开始-->
-        <!-- https://mvnrepository.com/artifact/org.projectlombok/lombok -->
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <version>1.18.8</version>
-            <scope>provided</scope>
-        </dependency>
-        <!--lombok 结束-->
-        <!--logback log 模块开始-->
-        <dependency>
-            <groupId>ch.qos.logback</groupId>
-            <artifactId>logback-classic</artifactId>
-            <version>1.2.3</version>
-        </dependency>
-        <!--logback 结束-->
-        <!--Swagger 2开始-->
-        <dependency>
-            <groupId>io.springfox</groupId>
-            <artifactId>springfox-swagger2</artifactId>
-            <version>2.9.2</version>
-        </dependency>
-        <dependency>
-            <groupId>io.springfox</groupId>
-            <artifactId>springfox-swagger-ui</artifactId>
-            <version>2.9.2</version>
-        </dependency>
-        <dependency>
-            <groupId>com.github.xiaoymin</groupId>
-            <artifactId>knife4j-spring-boot-starter</artifactId>
-            <!--在引用时请在maven中央仓库搜索最新版本号-->
-            <version>2.0.4</version>
-        </dependency>
-        <!--Swagger 2结束-->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-devtools</artifactId>
@@ -193,9 +184,32 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
             </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <!-- JDK 23 起 javac 默认不再从 classpath 发现注解处理器, 需显式声明, 否则 Lombok 不生效 -->
+                    <proc>full</proc>
+                    <!--
+                      开发期脚手架(代码/文档生成器)排除编译: 它们依赖 mybatis-generator 1.x 的旧 API,
+                      而 tk.mybatis 6.0.0 的 MapperPlugin 已按 generator 2.x 的 Builder API 编译, 两者无法共存。
+                      源码保留, 需要生成代码时再单独适配; 主应用与单元测试不依赖它们。
+                    -->
+                    <testExcludes>
+                        <testExclude>**/CodeGenerator.java</testExclude>
+                        <testExclude>**/DocumentGenerator.java</testExclude>
+                        <testExclude>**/ModelCommentGenerator.java</testExclude>
+                        <testExclude>**/ClasspathPackageScanner.java</testExclude>
+                        <testExclude>**/DBUtil.java</testExclude>
+                        <testExclude>**/model/ColumnComment.java</testExclude>
+                        <testExclude>**/model/TableComment.java</testExclude>
+                        <testExclude>**/CaseFormatter.java</testExclude>
+                    </testExcludes>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
-    <!--项目内单独使用阿里的Maven源 开始-->
+
     <repositories>
         <repository>
             <id>aliyun</id>
@@ -221,5 +235,4 @@
             </snapshots>
         </pluginRepository>
     </pluginRepositories>
-    <!--项目内单独使用阿里的Maven源 结束-->
 </project>

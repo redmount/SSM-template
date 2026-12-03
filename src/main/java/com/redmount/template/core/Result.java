@@ -1,8 +1,8 @@
 package com.redmount.template.core;
 
-import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson2.JSON;
 import com.redmount.template.system.model.SysServiceException;
-import io.swagger.annotations.ApiModelProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
  * 统一API响应结果封装
@@ -11,13 +11,13 @@ import io.swagger.annotations.ApiModelProperty;
  * @date 2018年11月12日
  */
 public class Result<T> {
-    @ApiModelProperty("结果码")
+    @Schema(description = "结果码")
     private int code;
-    @ApiModelProperty("结果简要信息")
+    @Schema(description = "结果简要信息")
     private String message;
-    @ApiModelProperty("真正的返回结果")
+    @Schema(description = "真正的返回结果")
     private T data;
-    @ApiModelProperty("异常对象")
+    @Schema(description = "异常对象")
     private SysServiceException exception;
 
     public static String fillResultString(Integer code, String message, Object data) {

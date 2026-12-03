@@ -7,7 +7,7 @@ import com.redmount.template.system.service.SysServiceExceptionBaseService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 
 /**
  * Created by CodeGenerator on 2018/11/13.

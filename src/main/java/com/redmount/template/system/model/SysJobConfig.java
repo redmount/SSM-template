@@ -4,8 +4,8 @@ import com.redmount.template.core.BaseDO;
 import lombok.Data;
 import lombok.experimental.Accessors;
 
-import javax.persistence.Id;
-import javax.persistence.Table;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import java.util.Date;
 
 @Table(name = "sys_job_config")

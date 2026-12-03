@@ -5,7 +5,7 @@ import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.system.repo.SysServiceExceptionMapper;
 import lombok.Data;
 
-import javax.persistence.Table;
+import jakarta.persistence.Table;
 
 /**
  * @author 朱峰

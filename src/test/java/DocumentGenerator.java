@@ -1,7 +1,5 @@
-import com.google.common.base.CaseFormat;
 import com.redmount.template.core.ProjectConstant;
 import com.redmount.template.util.ReflectUtil;
-import lombok.var;
 import model.ColumnComment;
 import model.TableComment;
 import org.apache.commons.io.FileUtils;
@@ -157,7 +155,7 @@ public class DocumentGenerator {
                 tableComment = new TableComment();
                 // 获取每列的数据,使用的是ResultSet接口的方法getXXX
                 tableComment.setTableName(rs.getString("table_name"));
-                tableComment.setModelName(CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.UPPER_CAMEL, rs.getString("table_name")));
+                tableComment.setModelName(CaseFormatter.lowerUnderscoreToUpperCamel(rs.getString("table_name")));
                 tableComment.setTableComment(rs.getString("table_COMMENT"));
                 tableCommentList.add(tableComment);
             }
@@ -188,9 +186,9 @@ public class DocumentGenerator {
                 columnComment = new ColumnComment();
                 // 获取每列的数据,使用的是ResultSet接口的方法getXXX
                 columnComment.setTableName(rs.getString("table_name"));
-                columnComment.setModelName(CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.UPPER_CAMEL, rs.getString("table_name")));
+                columnComment.setModelName(CaseFormatter.lowerUnderscoreToUpperCamel(rs.getString("table_name")));
                 columnComment.setColName(rs.getString("COLUMN_NAME"));
-                columnComment.setFieldName(CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.LOWER_CAMEL, rs.getString("COLUMN_NAME")));
+                columnComment.setFieldName(CaseFormatter.lowerUnderscoreToLowerCamel(rs.getString("COLUMN_NAME")));
                 columnComment.setTypeForDB(rs.getString("DATA_TYPE"));
                 columnComment.setColComment(rs.getString("COLUMN_COMMENT"));
                 columnComment.setCharCode(rs.getString("COLLATION_NAME"));

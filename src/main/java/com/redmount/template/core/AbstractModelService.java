@@ -2,7 +2,6 @@ package com.redmount.template.core;
 
 import com.github.pagehelper.PageHelper;
 import com.github.pagehelper.PageInfo;
-import com.google.common.base.CaseFormat;
 import com.redmount.template.core.annotation.LogicDelete;
 import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.core.annotation.Validate;
@@ -10,8 +9,7 @@ import com.redmount.template.core.exception.ServiceException;
 import com.redmount.template.system.model.SysServiceException;
 import com.redmount.template.util.NameUtil;
 import com.redmount.template.util.ReflectUtil;
-import io.swagger.annotations.ApiModel;
-import io.swagger.annotations.ApiModelProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.exceptions.TooManyResultsException;
 import org.apache.ibatis.session.SqlSession;
@@ -161,7 +159,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 example.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
             }
             if (StringUtils.isNotBlank(orderBy)) {
-                example.setOrderByClause(CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, orderBy));
+                example.setOrderByClause(NameUtil.toUnderline(orderBy));
             }
 
             PageHelper.startPage(page, size);
@@ -649,9 +647,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     public SortedMap<String,Object> getSchema() {
         SortedMap<String, Object> mainMap = new TreeMap<>();
-        ApiModel ann = modelClass.getAnnotation(ApiModel.class);
+        Schema ann = modelClass.getAnnotation(Schema.class);
         if (ann != null) {
-            mainMap.put(modelClass.getSimpleName() + " (" + ann.value() + ")", genExample(modelClass, true));
+            mainMap.put(modelClass.getSimpleName() + " (" + ann.description() + ")", genExample(modelClass, true));
         } else {
             mainMap.put(modelClass.getSimpleName(), genExample(modelClass, true));
         }
@@ -841,7 +839,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 带注释的实体模型Map
      */
     private Map genExample(Class cls, boolean isMainType) {
-        ApiModelProperty ann;
+        Schema ann;
         RelationData relationAnn;
         Map<String, Object> map = new HashMap<>();
         StringBuilder description;
@@ -852,7 +850,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         assert fieldList != null;
         for (Field field : fieldList) {
             description = new StringBuilder();
-            ann = field.getAnnotation(ApiModelProperty.class);
+            ann = field.getAnnotation(Schema.class);
             relationAnn = field.getAnnotation(RelationData.class);
             if (relationAnn != null) {
                 if (isMainType && relationAnn.isRelation()) {
@@ -868,19 +866,19 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                         continue;
                     }
                     description.append(field.getType().getSimpleName());
-                    map.put(field.getName() + " (" + ann.value() + ")", description.toString());
+                    map.put(field.getName() + " (" + ann.description() + ")", description.toString());
                 }
             } else if (relationAnn != null) {
                 if (relationAnn.isRelation() || isMainType) {
                     if (field.getType() == List.class) {
                         if (ann != null) {
-                            map.put(field.getName() + " (" + ann.value() + ")", genListExample((Class) ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0]));
+                            map.put(field.getName() + " (" + ann.description() + ")", genListExample((Class) ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0]));
                         } else {
                             map.put(field.getName(), genListExample((Class) ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0]));
                         }
                     } else {
                         if (ann != null) {
-                            map.put(field.getName() + " (" + ann.value() + ")", genExample(field.getType(), false));
+                            map.put(field.getName() + " (" + ann.description() + ")", genExample(field.getType(), false));
                         } else {
                             map.put(field.getName(), genExample(field.getType(), false));
                         }
@@ -932,7 +930,8 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 数据库中的下划线条件
      */
     private String getDBConditionString(String condition) {
-        return CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, condition);
+        // 复用 NameUtil 的实现: 保留单引号内的原始内容, 并做基本的注入校验
+        return NameUtil.transToDBCondition(condition);
     }
 
     /**

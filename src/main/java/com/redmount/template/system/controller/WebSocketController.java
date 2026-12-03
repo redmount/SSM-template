@@ -1,7 +1,7 @@
 package com.redmount.template.system.controller;
 
 import com.redmount.template.websocket.WebSocketServer;
-import io.swagger.annotations.Api;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -11,7 +11,7 @@ import java.io.IOException;
 
 @RestController
 @RequestMapping("/ws")
-@Api(tags="WebSocket控制器")
+@Tag(name = "WebSocket控制器")
 public class WebSocketController {
 
     /**

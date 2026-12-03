@@ -3,34 +3,33 @@ package com.redmount.template.system.model;
 import com.redmount.template.system.repo.SysFileMapper;
 import com.redmount.template.core.BaseDO;
 import com.redmount.template.core.annotation.RelationData;
-import io.swagger.annotations.ApiModel;
-import io.swagger.annotations.ApiModelProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
-import javax.persistence.Column;
-import javax.persistence.Table;
+import jakarta.persistence.Column;
+import jakarta.persistence.Table;
 import java.io.Serializable;
 
 /**
  * @author Mybatis Generator
  */
 @Table(name = "sys_file")
-@ApiModel("SysFile（）")
+@Schema(description = "SysFile（）")
 @Data
 @RelationData(baseDOClass = SysFile.class, baseDOMapperClass = SysFileMapper.class)
 public class SysFile extends BaseDO implements Serializable {
     @Column(name = "ori_file_name")
-    @ApiModelProperty(value = "")
+    @Schema(description = "")
     private String oriFileName;
 
     @Column(name = "server_file_name")
-    @ApiModelProperty(value = "")
+    @Schema(description = "")
     private String serverFileName;
 
-    @ApiModelProperty(value = "")
+    @Schema(description = "")
     private String suffix;
 
-    @ApiModelProperty(value = "")
+    @Schema(description = "")
     private Long size;
 
     private static final long serialVersionUID = 1L;

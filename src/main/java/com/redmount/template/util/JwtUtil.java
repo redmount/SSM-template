@@ -2,18 +2,33 @@ package com.redmount.template.util;
 
 import com.redmount.template.core.ProjectConstant;
 import com.redmount.template.core.exception.AuthorizationException;
-import io.jsonwebtoken.*;
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.Jwts;
+import io.jsonwebtoken.security.Keys;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import javax.crypto.SecretKey;
 import java.lang.reflect.Field;
-import java.util.*;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Token    生成/验证工具
- * author:  朱峰
- * date:    2019年1月28日
+ * <p>
+ * 已迁移至 jjwt 0.13: 签名算法改用 {@code Jwts.SIG.HS256}, 解析改用 {@code parser().verifyWith(..).build()}.
+ * 由于 HS256 要求密钥不少于 256 位, 而配置中的 token.key 可能是短串, 这里统一做 SHA-256 派生后再使用.
+ *
+ * @author 朱峰
+ * @date 2019年1月28日
  */
 @Component
 public class JwtUtil {
@@ -41,20 +56,31 @@ public class JwtUtil {
     }
 
     /**
-     * 用户登录成功后生成Jwt
-     * 使用Hs256算法
+     * 由配置的 token.key 派生 HS256 可用的密钥.
      *
+     * @return 256 位密钥
+     */
+    private static SecretKey getSecretKey() {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(Objects.requireNonNull(getKey(), "token.key 未配置").getBytes(StandardCharsets.UTF_8));
+            return Keys.hmacShaKeyFor(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("当前 JDK 不支持 SHA-256", e);
+        }
+    }
+
+    /**
+     * 用户登录成功后生成Jwt
+     *
+     * @param user 用户对象
      * @return 加密后的JWT文本
      */
     public static String createJWT(Object user) {
-        //指定签名的时候使用的签名算法，也就是header那部分，jjwt已经将这部分内容封装好了。
-        SignatureAlgorithm signatureAlgorithm = SignatureAlgorithm.HS256;
-
-        //生成JWT的时间
         long nowMillis = System.currentTimeMillis();
         Date now = new Date(nowMillis);
 
-        //创建payload的私有声明（根据特定的业务需要添加，如果要拿这个做验证，一般是需要和jwt的接收方提前沟通好验证方式的）
+        // 创建 payload 的私有声明
         Map<String, Object> claims = new HashMap<>();
         Object value;
         for (Field field : Objects.requireNonNull(ReflectUtil.getFieldList(user.getClass()))) {
@@ -65,27 +91,15 @@ public class JwtUtil {
             }
         }
 
-        //生成签发人
-        String subject = ProjectConstant.PROJECT_NAME;
+        var builder = Jwts.builder()
+                .claims(claims)
+                .id(UUID.randomUUID().toString())
+                .issuedAt(now)
+                .subject(ProjectConstant.PROJECT_NAME)
+                .signWith(getSecretKey(), Jwts.SIG.HS256);
 
-        //下面就是在为payload添加各种标准声明和私有声明了
-        //这里其实就是new一个JwtBuilder，设置jwt的body
-        JwtBuilder builder = Jwts.builder()
-                //如果有私有声明，一定要先设置这个自己创建的私有的声明，这个是给builder的claim赋值，一旦写在标准的声明赋值之后，就是覆盖了那些标准的声明的
-                .setClaims(claims)
-                //设置jti(JWT ID)：是JWT的唯一标识，根据业务需要，这个可以设置为一个不重复的值，主要用来作为一次性token,从而回避重放攻击。
-                .setId(UUID.randomUUID().toString())
-                //iat: jwt的签发时间
-                .setIssuedAt(now)
-                //代表这个JWT的主体，即它的所有人，这个是一个json格式的字符串，可以存放什么userid，roldid之类的，作为什么用户的唯一标志。
-                .setSubject(subject)
-                //设置签名使用的签名算法和签名使用的秘钥
-                .signWith(signatureAlgorithm, getKey());
-        if (getExpireTime() >= 0) {
-            long expMillis = nowMillis + getExpireTime();
-            Date exp = new Date(expMillis);
-            //设置过期时间
-            builder.setExpiration(exp);
+        if (getExpireTime() != null && getExpireTime() >= 0) {
+            builder.expiration(new Date(nowMillis + getExpireTime()));
         }
         return builder.compact();
     }
@@ -97,18 +111,15 @@ public class JwtUtil {
      * @return 解密后的用户信息
      */
     public static Claims parseJWT(String token) {
-        //得到DefaultJwtParser
         return Jwts.parser()
-                //设置签名的秘钥
-                .setSigningKey(getKey())
-                //设置需要解析的jwt
-                .parseClaimsJws(token).getBody();
+                .verifyWith(getSecretKey())
+                .build()
+                .parseSignedClaims(token)
+                .getPayload();
     }
-
 
     /**
      * 校验token
-     * 在这里可以使用官方的校验，我这里校验的是token中携带的密码于数据库一致的话就校验通过
      *
      * @param token token密文
      * @return 此token是否合法
@@ -118,18 +129,11 @@ public class JwtUtil {
             return false;
         }
         try {
-            //得到DefaultJwtParser
-            Claims claims = Jwts.parser()
-                    //设置签名的秘钥
-                    .setSigningKey(getKey())
-                    //设置需要解析的jwt
-                    .parseClaimsJws(token).getBody();
+            Claims claims = parseJWT(token);
             claims.getSubject();
         } catch (ExpiredJwtException ex) {
-            ex.printStackTrace();
             throw new AuthorizationException("身份信息过期");
         } catch (Exception ex) {
-            ex.printStackTrace();
             throw new AuthorizationException("身份验证失败");
         }
         return true;
@@ -139,22 +143,17 @@ public class JwtUtil {
         if (StringUtils.isBlank(token)) {
             throw new AuthorizationException("身份信息缺失");
         }
-        Object user = null;
+        Object user;
         try {
-            user = userClass.newInstance();
-            Claims claims = Jwts.parser()
-                    //设置签名的秘钥
-                    .setSigningKey(getKey())
-                    //设置需要解析的jwt
-                    .parseClaimsJws(token).getBody();
+            user = userClass.getDeclaredConstructor().newInstance();
+            Claims claims = parseJWT(token);
             for (Field field : ReflectUtil.getFieldList(userClass)) {
                 field.setAccessible(true);
                 if (claims.containsKey(field.getName())) {
                     ReflectUtil.setFieldValue(user, field.getName(), claims.get(field.getName()));
                 }
             }
-        } catch (InstantiationException | IllegalAccessException e) {
-            e.printStackTrace();
+        } catch (ReflectiveOperationException e) {
             throw new AuthorizationException("身份验证失败");
         }
         return user;

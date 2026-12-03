@@ -1,6 +1,6 @@
 package com.redmount.template.util;
 
-import javax.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.Enumeration;
 
 public class RequestUtil {

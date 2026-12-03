@@ -1,6 +1,5 @@
 import com.redmount.template.core.ProjectConstant;
 import com.redmount.template.util.NameUtil;
-import lombok.var;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

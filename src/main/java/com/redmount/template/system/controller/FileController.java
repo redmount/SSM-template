@@ -5,14 +5,14 @@ import com.redmount.template.system.service.SysFileBaseService;
 import com.redmount.template.core.Result;
 import com.redmount.template.core.ResultGenerator;
 import com.redmount.template.core.exception.ServiceException;
-import io.swagger.annotations.Api;
-import io.swagger.annotations.ApiOperation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import io.swagger.v3.oas.annotations.Operation;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-import javax.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.*;
 import java.net.URLEncoder;
 import java.util.ArrayList;
@@ -21,7 +21,7 @@ import java.util.List;
 import java.util.UUID;
 
 @RestController
-@Api(tags = "文件接口")
+@Tag(name = "文件接口")
 @RequestMapping("/file")
 public class FileController {
 
@@ -32,7 +32,7 @@ public class FileController {
     private String uploadFilePath;
 
     @PostMapping
-    @ApiOperation("文件上传")
+    @Operation(summary = "文件上传")
     public Result upload(MultipartFile[] files) throws IOException {
         List<SysFile> fileList = new ArrayList<SysFile>();
         // 多文件上传

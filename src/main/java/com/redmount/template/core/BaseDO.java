@@ -1,10 +1,10 @@
 package com.redmount.template.core;
 
-import com.alibaba.fastjson.annotation.JSONField;
-import io.swagger.annotations.ApiModelProperty;
+import com.alibaba.fastjson2.annotation.JSONField;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
-import javax.persistence.Id;
+import jakarta.persistence.Id;
 import java.io.Serializable;
 import java.util.Date;
 
@@ -16,14 +16,14 @@ import java.util.Date;
 public class BaseDO implements Serializable {
     private static final long serialVersionUID = 1L;
     @Id
-    @ApiModelProperty("主键")
+    @Schema(description = "主键")
     private String pk;
 
-    @ApiModelProperty("数据创建时间")
+    @Schema(description = "数据创建时间")
     @JSONField(serialize = false)
     private Date created;
 
-    @ApiModelProperty("数据最后一次更新时间")
+    @Schema(description = "数据最后一次更新时间")
     @JSONField(serialize = false)
     private Date updated;
 }
