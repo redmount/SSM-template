@@ -45,6 +45,16 @@ public class GlobalExceptionResolver implements HandlerExceptionResolver {
     @Override
     public ModelAndView resolveException(HttpServletRequest request, HttpServletResponse response,
                                          Object handler, Exception e) {
+        // Spring 内置的客户端错误异常(405 方法不支持 / 415 媒体类型 / 400 参数类型不匹配或绑定失败等)
+        // 一律交回默认的异常处理器, 否则会被下面的通用分支包装成 500, 前端据状态码判断错误类型会失真。
+        // 注意: Spring 7 的 MethodArgumentTypeMismatchException 只继承 TypeMismatchException, 并未实现 ErrorResponse,
+        // 因此需要一并判断 TypeMismatchException / BindException。
+        if (!(e instanceof org.springframework.web.servlet.resource.NoResourceFoundException)
+                && (e instanceof org.springframework.web.ErrorResponse
+                || e instanceof org.springframework.beans.TypeMismatchException
+                || e instanceof org.springframework.validation.BindException)) {
+            return null;
+        }
         logger.info("------------------------异常开始------------------------");
         logger.info("地址:" + request.getRequestURI());
         logger.info("地址栏参数:" + request.getQueryString());
