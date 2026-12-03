@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.http.converter.StringHttpMessageConverter;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 
@@ -49,7 +50,16 @@ public class WebMvcConfigurer implements org.springframework.web.servlet.config.
         converter.setDefaultCharset(Charset.forName("UTF-8"));
         // 只接管 JSON, 避免抢占 text/plain 等其它类型的响应
         converter.setSupportedMediaTypes(List.of(MediaType.APPLICATION_JSON));
-        converters.add(0, converter);
+        // 插到 StringHttpMessageConverter 之后: 既让字符串接口保持纯文本输出,
+        // 又确保排在 Jackson 等 JSON 转换器之前, 使 fastjson 的属性过滤器真正生效
+        int insertIndex = 0;
+        for (int i = 0; i < converters.size(); i++) {
+            if (converters.get(i) instanceof StringHttpMessageConverter) {
+                insertIndex = i + 1;
+                break;
+            }
+        }
+        converters.add(insertIndex, converter);
     }
 
     /**

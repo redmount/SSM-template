@@ -6,10 +6,9 @@ spring:
     name: endpoint-test #为你的应用起个名字，该名字将注册到Eureka注册中心
   profiles:
     active: dev
-  mvc:
-    throw-exception-if-no-handler-found: true # 404 交给异常处理器处理
-  resources:
-    add-mappings: false
+  web:
+    resources:
+      add-mappings: false # 关闭默认静态资源映射(旧键 spring.resources.add-mappings 在 Boot 4 已失效)
   datasource:
     poolPreparedStatements: true
 

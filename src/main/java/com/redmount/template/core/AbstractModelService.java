@@ -804,7 +804,8 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public boolean beforeSaveModel(T model) {
-        return false;
+        // 默认继续走通用的保存流程; 子类若需完全自定义存储, 覆盖此方法并返回 false
+        return true;
     }
 
     /**
