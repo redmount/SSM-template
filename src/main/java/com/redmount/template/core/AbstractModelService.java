@@ -35,7 +35,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     private Class<T> modelClass;
     private RelationData modelAnnotation;
-    private Class modelBaseDOClass;
+    private Class<T> modelBaseDOClass;
 
     public AbstractModelService() {
         ParameterizedType pt = (ParameterizedType) this.getClass().getGenericSuperclass();
@@ -647,7 +647,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 带注释的实体模型
      */
     @Override
-    public SortedMap getSchema() {
+    public SortedMap<String,Object> getSchema() {
         SortedMap<String, Object> mainMap = new TreeMap<>();
         ApiModel ann = modelClass.getAnnotation(ApiModel.class);
         if (ann != null) {

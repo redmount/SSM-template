@@ -5,17 +5,17 @@ import com.redmount.template.core.exception.ServiceException;
 import com.redmount.template.system.model.SysServiceException;
 import com.redmount.template.system.service.SysServiceExceptionBaseService;
 import com.redmount.template.util.Logger;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.PostConstruct;
+import javax.annotation.Resource;
 import java.util.Arrays;
 import java.util.List;
 
 @Component
 public class ServiceExceptionSyncJob extends AbstractJob {
 
-    @Autowired
+    @Resource
     private SysServiceExceptionBaseService service;
 
     private static ServiceExceptionSyncJob job;

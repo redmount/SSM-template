@@ -149,7 +149,7 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
      * @return 实体结构说明
      */
     @GetMapping("/schema")
-    public Result<SortedMap> getSchema() {
+    public Result<SortedMap<String,Object>> getSchema() {
         if (!"dev".equalsIgnoreCase(env)) {
             try {
                 throw new Exception("禁止访问");

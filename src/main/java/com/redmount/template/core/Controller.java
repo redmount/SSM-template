@@ -90,7 +90,7 @@ public interface Controller<T> {
      * @return 带注释的实体说明
      */
     @ApiOperation(value="取资源的全部可见结构")
-    Result<SortedMap> getSchema();
+    Result<SortedMap<String,Object>> getSchema();
 
     /**
      * 初始化(目前主要用于初始化service,使之不为空)

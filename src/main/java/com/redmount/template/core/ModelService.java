@@ -300,7 +300,7 @@ public interface ModelService<T> {
      *
      * @return 带注释的实体模型
      */
-    SortedMap getSchema();
+    SortedMap<String,Object> getSchema();
 
     /**
      * 自定义取数据的方法, 该方法会在挂完关系之后执行
