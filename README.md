@@ -111,7 +111,8 @@
 > 表名全部采用小写+下划线的形式
 ## 2.2. 字段名规则
 >	1. 字段名也采用小写字母+下划线的形式
->	1. 主键名强制为"pk","CHAR"或"VARCHAR",36位长度.(在框架内部,将采用UUID.Random().toString()方法生成主键,此方法生成的主键带中间的减号,需要额外占用4个字符位置.)	
+>	1. 主键名强制为"pk","CHAR"或"VARCHAR",36位长度.(在框架内部,将采用UUID.Random().toString()方法生成主键,此方法生成的主键带中间的减号,需要额外占用4个字符位置.)
+>	1. **所有指向主键的外键列同样必须 CHAR(36)**,包括关系表的两个外键、一对多子表里的父外键、一对一附表里的主外键.写成 VARCHAR(32) 这类"刚好够 32 位 UUID"的长度, 在 MySQL 严格模式下插入会直接 `Data too long for column 'pk'`, 表现为接口 500(500001), 而本地非严格模式可能只是静默截断, 更危险.
 ```
 原因:
 项目中实体/属性与表名/字段名的对应关系,就是驼峰形式与下划线形式的互相转换.
@@ -120,6 +121,11 @@
 ```
 补充: 名称转换使用的是com.google.common.base.CaseFormat进行转换
 ```
+
+## 2.3. 一对一附表的约束
+一对一且外键在子表的附表(如 `test_clazz_info`), 应当: 主键 `CHAR(36)`, 指向主表的列 `CHAR(36)` 且**建唯一索引**(允许 NULL).
+
+唯一索引是"一个主实体只有一行扩展信息"的最后一道保险: 关系接口对这类关系的重复挂载走"复用已有行 + 覆盖字段"的替换语义, 真出现并发双插时由唯一索引挡下一次。
 
 # 3. 实体创建规则
 ## 3.1 实体分类
@@ -1019,30 +1025,138 @@ Job的主业务代码,定义在```job/```下,推荐实现```job.base.JobImpl```�
 > 所以,建议在开发阶段不开启二级缓存.
 
 ## 9.4. Token/JWT
-框架提供了@Token注解.
+框架提供了 `@Token` 注解, 采用**逐个标注**的方式: 标了才校验, 不标就是开放接口, 这样存量接口不会被一次性全锁死.
 
-此注解需要标记在Controller的方法上.
+### 9.4.1. 标注方式
+可以标在方法上, 也可以标在整个 Controller 类上:
 
-标记此注解的方法,需要进行Token验证.
+```java
+@RestController
+@RequestMapping("/order")
+@Token                      // 本 Controller 默认全部需要登录
+public class OrderController extends AbstractController<OrderModel> {
 
-签发Token的样例方法,在TestController.test()方法中,可以根据需求进行移植改造.
+    @Token(false)           // 方法级注解优先, 登录/回调这类接口单独放行
+    @PostMapping("/callback")
+    public Result callback() { ... }
+}
+```
 
-> 当前工程里两个 `@Token`(教师详情、测试接口)已去掉,所有业务接口默认不校验 Token。需要重新启用时,把 `@Token` 标到对应 Controller 方法上即可,`AuthenticationInterceptor` 的判定逻辑没有改动。
+方法上的注解优先于类上的注解, 所以 `@Token(false)` 可以给类里个别方法开口子.
 
-## 9.5. Swagger-UI
+### 9.4.2. 请求怎么带 Token
+默认读请求头 `token`, 同时兼容标准的 `Authorization: Bearer <token>`:
+
+```
+GET /order?page=1&size=10
+token: eyJhbGciOiJIUzI1NiJ9....
+```
+
+CORS 预检(`OPTIONS`)不校验, 避免浏览器在预检阶段就拿到 401. 头名称可通过 `token.header` 配置.
+
+失败时的响应(由全局异常处理统一返回):
+- 没带 token → 401 `身份信息缺失, 请在请求头 token 中携带 token`
+- token 伪造/签名不对 → 401 `身份验证失败`
+- token 过期 → 401 `身份信息过期`
+
+### 9.4.3. 业务代码里取当前登录用户
+鉴权通过后, 拦截器会把解析后的载荷放进 `TokenContext`, 业务代码直接取, 不用自己再解析:
+
+```java
+Claims claims = TokenContext.get();      // 未登录时为 null
+String userId = (String) claims.get("userId");
+```
+
+也可以按实体反序列化: `JwtUtil.getUserByToken(token, User.class)`.
+`TokenContext` 由 ThreadLocal 承载, 请求结束(含异常)时自动清理, 不会串号.
+
+### 9.4.4. 签发 Token
+样例在 `TestController.test()` 方法中, `JwtUtil.createJWT(user)` 会把 user 的非空字段写进 claims.
+`token.key` / `token.expireTime` 在 `application.yml` 中配置.
+
+## 9.5. 原生条件与排序的安全约束
+`conditionRaw` 和 `orderBy` 是给复杂查询留的原生入口, 会拼进 SQL, 因此内置了恶意字符串防护(见 `core/security/SqlGuard`), 命中时返回 412 并给出明确原因.
+
+`conditionRaw` 允许比较、`like`、`in`、子查询等写法, 例如 `name like '%班%'`、`pk in (select clazz_pk from test_student where age > 10)`; 以下会被拒绝并返回 `100020`:
+- 分号(堆叠语句)、`--`、`/* */`、`#` 注释符、反斜杠转义、不闭合的单引号
+- `union`、`sleep()`、`benchmark()`、`load_file()`、`into outfile/dumpfile`、`information_schema`、`@@`、`updatexml()` / `extractvalue()` 等典型注入载荷
+- 超过 2000 字符的片段
+
+`orderBy` 只接受"实体字段名 + 可选 asc/desc", 多字段用逗号分隔, 且字段必须是实体上真实存在的属性, 否则返回 `100019`:
+
+```
+orderBy=updated desc           允许
+orderBy=name asc,created desc  允许
+orderBy=(select sleep(1))      拒绝 100019
+orderBy=nosuchfield desc       拒绝 100019
+```
+
+> 说明: 这两个入口保留原生能力, 防护方式是对恶意字符串做拦截, 而不是把入口改掉, 所以复杂 SQL 仍然写得出来, 注入类载荷会被挡住并留 WARN 日志.
+## 9.6. Swagger-UI
 http://ip:port/swagger-ui.html
 
 http://ip:port/doc.html
 
-## 9.6. 请求跟踪
+## 9.7. 请求跟踪
 默认情况下,在Console中会打印出每次请求的请求方式/URL/QueryString/对应的处理方法名/SQL打印/请求耗时等.
 
 本功能通过AOP实现,主要实现逻辑在```core/aspect/WebLogAspect```中.
 
+## 9.8. 关系装载: 按层批量查询
+关系读取逻辑集中在 `core/relation/RelationLoader`, 不再散在 `AbstractModelService` 里.
+
+列表挂关系按"父 pk 集合 `in (...)` 一次查一层"执行: 一页 N 条记录、M 个关系, SQL 条数是 `1(主表) + 1(计数) + M`, 与 N 无关.
+单条实体复用同一套实现(只有一个元素的批量), 两条路径语义一致, 不会出现"列表对、详情错"这种偏差.
+
+实测(10 条班级, relations=students,teachers,info,adviser):
+
+| 指标 | 改造前 | 改造后 |
+|---|---|---|
+| 单次请求 SQL 条数 | 约 51 | 7 |
+| 串行耗时 | 35ms | 11ms |
+| 600 并发读 p95 | 409ms | 7ms |
+| 300 混合读写 p95 | 1607ms | 11ms |
+
+## 9.9. 测试
+`mvn test` 会跑 68 条用例, 其中集成与并发用例需要本地 MySQL(用的是 dev 档案里的连接), 用例自己造数据、自己清理, 不会污染现有数据:
+
+| 类型 | 用例 | 覆盖 |
+|---|---|---|
+| 单元 | 29 | 条件解析、关系路径、业务异常码、`@Token` 拦截器、SQL 防护 |
+| 读接口集成 | 15 | 列表/详情/多层关系/多对多/关系描述数据、分页归一、注入防护、错误语义、schema |
+| 写接口集成 | 21 | POST/PUT/PATCH 全量增量语义、关系缺席保留与显式 null 解除、1:1/1:N/N:N 保存、定点挂载与解除、关系描述数据、100014/100015、删除 |
+| 并发集成 | 3 | 120 并发读不串号、40 并发写 pk 唯一、20 并发挂同一关系只落一行 |
+
+写路径用例(`FrameworkWritePathIntegrationTest`)是拆分 `RelationWriter` 时用的安全网, 现在也是"写语义不许悄悄变"的回归集, 下面几条都在里面钉住了:
+
+- PUT 是全量覆盖(没传的标量列写成 NULL), 但**没出现在 body 里的一对一外键列会被回填**, 改个名字不会顺手把班主任清掉; 关系字段显式 `null` 才是解除。
+- PATCH 只写传来的列, 关系一律不动; PATCH 里的 `students` 列表按差集处理: 已在父下且只带 pk 的对象**完全不写库**, 带字段的走子对象增量保存, 缺席的摘外键但保留行。
+- 一对多 / 多对多保存都不再"整批删光重建", 增量对比后进行增删改, 关系表上的描述字段不会被冲成 NULL。
+- 一对一(外键在子表)重复挂载是**替换**语义: 复用附表那一行, 不会因唯一键冲突报 500。
+
+更高强度的压测用脚本: `pwsh -File scripts/concurrency-test.ps1`(默认 600 读 / 100 写 / 300 混合, 自动清理).
+
+## 9.10. 写路径的类结构
+读写两侧现在是对称的三层, `AbstractModelService` 只留"主表 + 调度":
+
+| 类 | 行数量级 | 职责 | 不该做的事 |
+|---|---|---|---|
+| `AbstractModelService` | ~1100 | 主表 insert/update/全量覆盖、回填缺席的一对一外键、`SAVE_DEPTH` 与保存钩子、开事务 | 不写关系差集, 不解析关系载荷 |
+| `RelationWriter` | ~600 | 关系编排: 一对一替换、一对多差集、多对多增量、定点挂载/解除、关系描述数据 | 不开事务, 不碰主表 |
+| `RelationWriteSupport` | ~300 | mapper 解析、pk 生成、时间戳打点、载荷转换、摘外键、业务异常 | 不做编排, 不判断该不该清空 |
+| `RelationLoader` | ~500 | 关系读取: 单条/列表按层批量装载 | 不写库 |
+
+三条约定, 改代码前先记住:
+
+1. **事务只挂在 `AbstractModelService` 的公开方法上**。`RelationWriter` 自己不开事务, 所以"一个请求一个事务"只有一处需要维护, 也不会出现"某天被别处直接调用就半截提交"。
+2. **`RelationWriter` 拿到的主实体必须已经落库、pk 已知**。主表的全量覆盖 / 外键回填都在 Service 里, 顺序是"先主表, 后关系"。
+3. **递归深度判断不在 `RelationWriter` 里**。`SAVE_DEPTH` 与 `beforeSaveModel/afterSaveModel` 仍然只在 Service, Writer 只负责把子对象交给它自己的 Service 递归。
+
+三个类都是按需 `new` 的轻量对象(不是 Spring Bean), 因为它们的构造参数(`modelClass` / `sqlSession`)是"当前这个 Service 实例"的, 单例装不下。
 
 # 99. 路线图
 1. ModelService的内部化,在ModelService提供更多的供后台自身调用的方法.
 2. 无限级的数据关联查询.
 3. Condition扩展到子实体的条件,例如:查询出所有班主任姓李的班级.
-4. SQL优化,采用拼装SQL的方式进行查询,而不是循环查询.
+4. ~~写路径(保存/挂载/解除关系)从 `AbstractModelService` 拆到独立的 RelationWriter~~ (已完成, 见 9.10)
 5. 用户体系
