@@ -34,6 +34,7 @@
     - [7.6. 强制创建/修改班级](#76-强制创建修改班级)
     - [7.7. 局部修改班级](#77-局部修改班级)
     - [7.8. 查看实体的全部结构及说明(仅在"dev"模式下生效)](#78-查看实体的全部结构及说明仅在dev模式下生效)
+    - [7.9. 按pk取单个教师实体(带班级)](#79-按pk取单个教师实体带班级)
 - [8. 异常的抛出](#8-异常的抛出)
     - [8.1. 业务异常](#81-业务异常)
         - [8.1.1. 业务异常表的结构](#811-业务异常表的结构)
@@ -98,7 +99,7 @@
               {
                 "courseData": {
                     "count": 122,
-                    "course": "t2课1班"
+                    "name": "t2课1班"
                 },
                 "name": "语文老师",
                 "pk": "t2"
@@ -329,7 +330,7 @@ Path:   /class?condition=nickName like '%一年%'
     |从主实体视角看来的一对一关系(关系数据在子表中)| @RelationData(baseDOClass = TestClazzInfo.class, <br/>baseDOMapperClass = TestClazzInfoMapper.class, <br/>mainProperty = "clazzPk")<br/>private TestClazzInfo clazzInfo; | 1. 定义一个班级信息属性<br/>2. 类型为TestClazzInfo,属性名为clazzInfo<br/>3. 该属性对应的DO实体是TestClazzInfo<br/>4. 对应的Mapper是TestClazzInfoMapper<br/>5. 班级信息中存着班级的pk,实体中的名称为"clazzPk" |
     |从主实体视角看来的一对多关系|@RelationData(baseDOClass = TestStudent.class,<br/> baseDOMapperClass = TestStudent.class, <br/>mainProperty = "clazzPk"<br/>private List<StudentModel> students;| 1. 定义一个学生列表属性<br/>2. 类型为List<StudentModel>,属性名为students<br/>3. 而StudentModel实际上是对应Student类,类型为Student<br/>4. 对应的Mapper是StudentMapper<br/>5. 在Student类中,存着班级的主键,储存的属性名为"clazzPk" |
     |从主实体视角看来的多对多关系|@RelationData(baseDOClass = TestTeacher.class, <br/>baseDOMapperClass = TestTeacherMapper.class,<br/> isManyToMany = true, <br/>relationDOClass = RTestTeacherTTestClazz.class, <br/>relationDOMapperClass = RTestTeacherTTestClazzMapper.class,<br/> foreignProperty = "teacherPk",<br/> mainProperty = "clazzPk")<br/>private List<TeacherModel> teachers;| 1. 定义一个教师列表属性<br/>2. 类型为List<TeacherModel>,属性名为teachers<br/>3. 而TeacherModel对应的DO实体是TestTeacher,对应的Mapper是TestTeacherMapper<br/>4. 这个属性在数据库角度看来,是多对多的关系(一个教师可以与多个班级产生关系,一个班级也可以有多个教师)<br/>5. 维护两者关系的中间关系实体(关系表)为RTestTeacherTTestClazz,对应的Mapper是RTestTeacherTTestClazzMapper<br/>6. 关系表中,标识主实体(在此为班级)的属性为"clazzPk",标识子实体(在此为教师)的属性为"teacherPk" |
-    |此实体作为其他的主实体时,中间的关联数据|@RelationData(baseDOClass = RTestTeacherTTestClazz.class, <br/>baseDOMapperClass = RTestTeacherTTestClazzMapper.class, <br/>isRelation = true)<br/>private RTestTeacherTTestClazz courseCount;| 1. 定义一个关联数据的描述属性<br/>2. 类型为RTestTeacherTTestClazz,属性名为courseCount<br/>3. 该属性对应的DO实体是RTestTeacherTTestClazz<br/>4. 对应的Mapper是RTestTeacherTTestClazzMapper<br/>5. 标记这个属性是一个"关系"属性 |
+    |此实体作为其他的主实体时,中间的关联数据|@RelationData(baseDOClass = RTestTeacherTTestClazz.class, <br/>baseDOMapperClass = RTestTeacherTTestClazzMapper.class, <br/>isRelation = true)<br/>private RTestTeacherTTestClazz course;| 1. 定义一个关联数据的描述属性<br/>2. 类型为RTestTeacherTTestClazz,属性名为course<br/>3. 该属性对应的DO实体是RTestTeacherTTestClazz<br/>4. 对应的Mapper是RTestTeacherTTestClazzMapper<br/>5. 标记这个属性是一个"关系"属性 |
     
     以上即为常用的组合,初期使用时,可以根据实际情况拷贝响应的注解并做修改即可使用.
 ## 5.4. 创建通用Service/ServiceImpl/Controller.
@@ -417,7 +418,7 @@ public class ClazzModel extends TestClazz {
             baseDOMapperClass = RTestTeacherTTestClazzMapper.class, // 实际应该调用的Mapper类
             isRelation = true) // 表示是关系数据,此字段
     @ApiModelProperty("课程列表")
-    private RTestTeacherTTestClazz courseCount; // 班级与教师描述数据
+    private RTestTeacherTTestClazz course; // 班级与教师描述数据
 
     // @Keywords注解的应用
     // @Keywords注解只能标注在String类型上,否在在查询时会报错
@@ -528,7 +529,7 @@ Path:   /class?relations=students,teachers,adviser
                     {
                         "courseData": {
                             "count": 210,
-                            "course": "数学课"
+                            "name": "数学课"
                         },
                         "name": "数学老师",
                         "pk": "t3"
@@ -536,7 +537,7 @@ Path:   /class?relations=students,teachers,adviser
                     {
                         "courseData": {
                             "count": 1310,
-                            "course": "语文课"
+                            "name": "语文课"
                         },
                         "name": "一班班主任",
                         "pk": "t1"
@@ -544,7 +545,7 @@ Path:   /class?relations=students,teachers,adviser
                     {
                         "courseData": {
                             "count": 1,
-                            "course": "体育老师教的语文课"
+                            "name": "体育老师教的语文课"
                         },
                         "name": "语文老师",
                         "pk": "t2"
@@ -570,7 +571,7 @@ Path:   /class?relations=students,teachers,adviser
                     {
                         "courseData": {
                             "count": 0,
-                            "course": "体育老师教的英语课"
+                            "name": "体育老师教的英语课"
                         },
                         "name": "语文老师",
                         "pk": "t2"
@@ -578,7 +579,7 @@ Path:   /class?relations=students,teachers,adviser
                     {
                         "courseData": {
                             "count": 210,
-                            "course": "数学课"
+                            "name": "数学课"
                         },
                         "name": "数学老师",
                         "pk": "t3"
@@ -586,7 +587,7 @@ Path:   /class?relations=students,teachers,adviser
                     {
                         "courseData": {
                             "count": 310,
-                            "course": "英语课"
+                            "name": "英语课"
                         },
                         "name": "二班班主任",
                         "pk": "t4"
@@ -653,7 +654,7 @@ Path:   /class/c1?relations=students,teachers,adviser
             {
                 "courseData": {
                     "count": 210,
-                    "course": "数学课"
+                    "name": "数学课"
                 },
                 "name": "数学老师",
                 "pk": "t3"
@@ -661,7 +662,7 @@ Path:   /class/c1?relations=students,teachers,adviser
             {
                 "courseData": {
                     "count": 1310,
-                    "course": "语文课"
+                    "name": "语文课"
                 },
                 "name": "一班班主任",
                 "pk": "t1"
@@ -669,7 +670,7 @@ Path:   /class/c1?relations=students,teachers,adviser
             {
                 "courseData": {
                     "count": 1,
-                    "course": "体育老师教的语文课"
+                    "name": "体育老师教的语文课"
                 },
                 "name": "语文老师",
                 "pk": "t2"
@@ -778,7 +779,7 @@ Path:   /class/schema
                     "pk (主键)": "String",
                     "courseData (教师和班级的关系描述数据)": {
                         "count (此教师在此班级内的上课数量)": "Integer",
-                        "course (此教师在此班级所上的课程名称    没有外关联关系表)": "String",
+                        "name (此教师在此班级所上的课程名称    没有外关联关系表)": "String",
                         "pk (主键)": "String"
                     }
                 }
@@ -788,7 +789,7 @@ Path:   /class/schema
                 "pk (主键)": "String",
                 "courseData (教师和班级的关系描述数据)": {
                     "count (此教师在此班级内的上课数量)": "Integer",
-                    "course (此教师在此班级所上的课程名称    没有外关联关系表)": "String",
+                    "name (此教师在此班级所上的课程名称    没有外关联关系表)": "String",
                     "pk (主键)": "String"
                 }
             },
@@ -812,6 +813,47 @@ Path:   /class/schema
     "message": "SUCCESS"
 }
 ```
+## 7.9. 按pk取单个教师实体(带班级)
+
+教师与班级是多对多,从教师这一侧看,关系字段名为 `classes`;每个班级上的 `course` 是该教师在这个班的关系描述数据(字段 `name` 为所教课程、`count` 为课时数)。
+
+请求
+```
+Method: GET
+Path:   /teacher/t6?relations=classes
+```
+返回值
+```json
+{
+    "code": 200,
+    "data": {
+        "classes": [
+            {
+                "course": {
+                    "count": 1,
+                    "name": "语文"
+                },
+                "name": "高一(2)班",
+                "nickName": "高一2",
+                "pk": "c5"
+            },
+            {
+                "course": {
+                    "count": 2,
+                    "name": "数学"
+                },
+                "name": "高三(1)班",
+                "nickName": "高三1",
+                "pk": "c8"
+            }
+        ],
+        "name": "王芳",
+        "pk": "t6"
+    },
+    "message": "SUCCESS"
+}
+```
+> `relations` 传的是属性名:教师侧是 `classes`,班级侧是 `teachers`。两边的 `pk` 之外,班级对象里的 `course` 只在这一侧才有值(单独查班级时为 null)。
 # 8. 异常的抛出
 ## 8.1. 业务异常
 ### 8.1.1. 业务异常表的结构
@@ -926,6 +968,8 @@ Job的主业务代码,定义在```job/```下,推荐实现```job.base.JobImpl```�
 标记此注解的方法,需要进行Token验证.
 
 签发Token的样例方法,在TestController.test()方法中,可以根据需求进行移植改造.
+
+> 当前工程里两个 `@Token`(教师详情、测试接口)已去掉,所有业务接口默认不校验 Token。需要重新启用时,把 `@Token` 标到对应 Controller 方法上即可,`AuthenticationInterceptor` 的判定逻辑没有改动。
 
 ## 9.5. Swagger-UI
 http://ip:port/swagger-ui.html

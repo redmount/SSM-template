@@ -25,7 +25,7 @@ CREATE TABLE `r_test_teacher_t_test_clazz`  (
   `pk` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL,
   `teacher_pk` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL,
   `clazz_pk` char(36) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL,
-  `course` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL,
+  `name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL,
   `count` int(0) NULL DEFAULT NULL,
   `created` datetime(0) NULL DEFAULT NULL,
   `updated` datetime(0) NULL DEFAULT NULL,

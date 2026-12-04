@@ -14,6 +14,8 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.exceptions.TooManyResultsException;
 import org.apache.ibatis.session.SqlSession;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import tk.mybatis.mapper.entity.Condition;
 import tk.mybatis.mapper.entity.Example;
@@ -23,6 +25,8 @@ import java.lang.reflect.ParameterizedType;
 import java.util.*;
 
 public abstract class AbstractModelService<T extends BaseDO> implements ModelService<T> {
+
+    private static final Logger log = LoggerFactory.getLogger(AbstractModelService.class);
 
     private Mapper mapper;
 
@@ -134,17 +138,20 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     /**
      * 取符合条件的实体列表(不带关系)
      *
-     * @param keywords  关键字
-     * @param relations 关系数据
-     * @param orderBy   排序
+     * @param keywords     关键字
+     * @param condition    结构化条件(小驼峰形式)
+     * @param conditionRaw 原生SQL条件片段, 非空时 condition 作废
+     * @param relations    关系数据
+     * @param orderBy      排序
      * @return 带排序和条件的数据实体列表
      */
     @Override
-    public PageInfo listAutomaticallyWithoutRelations(String keywords, String condition, String relations, String orderBy, int page, int size) {
+    public PageInfo listAutomaticallyWithoutRelations(String keywords, String condition, String conditionRaw, String relations, String orderBy, int page, int size) {
         List<T> retList = new ArrayList<>();
         List<Field> fields = ReflectUtil.getKeywordsFields(modelClass);
         List<Object> results;
         PageInfo pageInfo = null;
+        String rawCondition = normalizeRawCondition(conditionRaw);
         try {
             mapper = (Mapper) sqlSession.getMapper(modelAnnotation.baseDOMapperClass());
             Example example = new Condition(modelAnnotation.baseDOClass());
@@ -158,7 +165,12 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                     criteriaKeywords.orLike(field.getName(), "%" + keywords + "%");
                 }
             }
-            if (StringUtils.isNotBlank(condition)) {
+            if (rawCondition != null) {
+                // 传了原生片段就只用它, 结构化 condition 一律作废
+                log.info("原始条件[{}]: {}", modelClass.getSimpleName(), rawCondition);
+                criteriaCondition.andCondition(toRawWhereFragment(rawCondition));
+                example.and(criteriaCondition);
+            } else if (StringUtils.isNotBlank(condition)) {
                 conditionQueryBuilder.applyTo(criteriaCondition, modelClass, condition);
                 example.and(criteriaCondition);
             }
@@ -180,6 +192,10 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             // 条件非法之类的业务异常必须抛给调用方, 不能被下面的兜底吞掉变成空结果
             throw e;
         } catch (Exception e) {
+            if (rawCondition != null) {
+                // 原生片段写错时必须显式报错, 否则语法错误会被吞掉变成"查不到数据", 排查成本极高
+                throw buildRawConditionException(rawCondition, e);
+            }
             e.printStackTrace();
         }
         return pageInfo;
@@ -260,11 +276,12 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     /**
      * 按条件删除
      *
-     * @param conditionString 条件
+     * @param conditionString 结构化条件
+     * @param conditionRaw    原生SQL条件片段, 非空时 conditionString 作废
      * @return 删除的条数
      */
     @Override
-    public int delByConditionAutomatically(String conditionString) {
+    public int delByConditionAutomatically(String conditionString, String conditionRaw) {
         RelationData annotation = modelClass.getAnnotation(RelationData.class);
         if (annotation == null) {
             throw new RuntimeException("没有找到" + modelClass.getName() + "对应的DO");
@@ -272,7 +289,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
         Condition delCondition = new Condition(annotation.baseDOClass());
         Condition.Criteria delCriteria = delCondition.createCriteria();
-        if (StringUtils.isNotBlank(conditionString)) {
+        String rawCondition = normalizeRawCondition(conditionRaw);
+        if (rawCondition != null) {
+            log.info("原始条件删除[{}]: {}", modelClass.getSimpleName(), rawCondition);
+            delCriteria.andCondition(toRawWhereFragment(rawCondition));
+        } else if (StringUtils.isNotBlank(conditionString)) {
             conditionQueryBuilder.applyTo(delCriteria, modelClass, conditionString);
         }
         if (modelClass.isAnnotationPresent(LogicDelete.class)) {
@@ -285,10 +306,24 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 e.printStackTrace();
             }
             ReflectUtil.setFieldValue(model, ProjectConstant.TOMSTONED_FIELD, true);
-            return mapper.updateByConditionSelective(model, delCondition);
+            try {
+                return mapper.updateByConditionSelective(model, delCondition);
+            } catch (RuntimeException e) {
+                if (rawCondition != null) {
+                    throw buildRawConditionException(rawCondition, e);
+                }
+                throw e;
+            }
         }
 
-        return mapper.deleteByCondition(delCondition);
+        try {
+            return mapper.deleteByCondition(delCondition);
+        } catch (RuntimeException e) {
+            if (rawCondition != null) {
+                throw buildRawConditionException(rawCondition, e);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -821,13 +856,24 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     @Override
-    public int getCountByCondition(String conditionString) {
+    public int getCountByCondition(String conditionString, String conditionRaw) {
         Condition condition = new Condition(this.modelBaseDOClass);
         Condition.Criteria criteria = condition.createCriteria();
-        if (StringUtils.isNotBlank(conditionString)) {
+        String rawCondition = normalizeRawCondition(conditionRaw);
+        if (rawCondition != null) {
+            log.info("原始条件计数[{}]: {}", modelClass.getSimpleName(), rawCondition);
+            criteria.andCondition(toRawWhereFragment(rawCondition));
+        } else if (StringUtils.isNotBlank(conditionString)) {
             conditionQueryBuilder.applyTo(criteria, modelClass, conditionString);
         }
-        return getCountByCondition(condition);
+        try {
+            return getCountByCondition(condition);
+        } catch (RuntimeException e) {
+            if (rawCondition != null) {
+                throw buildRawConditionException(rawCondition, e);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -996,6 +1042,53 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     private String getDBConditionString(String condition) {
         // 复用 NameUtil 的实现: 保留单引号内的原始内容, 并做基本的注入校验
         return NameUtil.transToDBCondition(condition);
+    }
+
+    /**
+     * 归一化前端传来的原生SQL条件片段
+     * 空白视为未传; 去掉首尾空白和尾部多余的分号, 其余内容原样保留
+     *
+     * @param conditionRaw 原生SQL条件片段
+     * @return 可用的片段, 未传时返回 null
+     */
+    private String normalizeRawCondition(String conditionRaw) {
+        if (StringUtils.isBlank(conditionRaw)) {
+            return null;
+        }
+        String raw = conditionRaw.trim();
+        while (raw.endsWith(";")) {
+            raw = raw.substring(0, raw.length() - 1).trim();
+        }
+        return raw.isEmpty() ? null : raw;
+    }
+
+    /**
+     * 把原生片段包成可直接交给 Example 的 where 片段
+     * 必须整体加括号: 片段内部可能自带 or, 不包的话会跟框架拼出来的 and 按 SQL 优先级串成别的语义
+     *
+     * @param rawCondition 已归一化的原生片段
+     * @return 包好括号的片段
+     */
+    private String toRawWhereFragment(String rawCondition) {
+        return "(" + rawCondition + ")";
+    }
+
+    /**
+     * 把原生条件片段的执行异常包成带片段原文的业务异常, 方便前端直接看到是哪段写错了
+     *
+     * @param rawCondition 已归一化的原生片段
+     * @param cause        底层异常
+     * @return 带明确信息的业务异常
+     */
+    private ServiceException buildRawConditionException(String rawCondition, Exception cause) {
+        log.error("原始条件执行失败[{}]: {}", rawCondition, cause.getMessage(), cause);
+        SysServiceException exceptionDO = new SysServiceException();
+        exceptionDO.setCode(400);
+        exceptionDO.setTitle("原始条件执行失败");
+        exceptionDO.setMessage("条件片段: " + rawCondition);
+        exceptionDO.setReason(cause.getMessage());
+        exceptionDO.setSuggest("片段里请使用数据库表名和列名(如 test_clazz.name), 字符串值用单引号包裹");
+        return new ServiceException(exceptionDO);
     }
 
     /**

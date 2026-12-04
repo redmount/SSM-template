@@ -66,7 +66,7 @@ FROM (
 WHERE NOT EXISTS (SELECT 1 FROM test_student s WHERE s.pk = v.pk);
 
 -- ---------- 教师-班级 关系(带课程描述) ----------
-INSERT INTO r_test_teacher_t_test_clazz (pk, teacher_pk, clazz_pk, course, count, created, updated) VALUES
+INSERT INTO r_test_teacher_t_test_clazz (pk, teacher_pk, clazz_pk, name, count, created, updated) VALUES
 ('r-c4-t5',  't5',  'c4',  '语文', 1, NOW(), NOW()),
 ('r-c4-t9',  't9',  'c4',  '数学', 2, NOW(), NOW()),
 ('r-c4-t11', 't11', 'c4',  '英语', 3, NOW(), NOW()),

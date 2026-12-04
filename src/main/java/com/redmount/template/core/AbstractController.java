@@ -35,24 +35,26 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
      * 取资源列表
      * 4
      *
-     * @param keywords  关键字
-     * @param condition 条件(小驼峰形式,SQL子语句)
-     * @param relations 带的关系数据
-     * @param orderBy   排序(仅支持主表字段排序)
-     * @param page      取第几页
-     * @param size      每页第几条
+     * @param keywords     关键字
+     * @param condition    条件(小驼峰形式,SQL子语句)
+     * @param conditionRaw 原生SQL条件片段(传了它 condition 作废, 直接拼进 where)
+     * @param relations    带的关系数据
+     * @param orderBy      排序(仅支持主表字段排序)
+     * @param page         取第几页
+     * @param size         每页第几条
      * @return 带分页信息的实体列表
      */
     @GetMapping
     @Override
     public Result<PageInfo<T>> listAutomatic(@RequestParam(value = "keywords", defaultValue = "") String keywords,
                                              @RequestParam(value = "condition", defaultValue = "") String condition,
+                                             @RequestParam(value = "conditionRaw", defaultValue = "") String conditionRaw,
                                              @RequestParam(value = "relations", defaultValue = "") String relations,
                                              @RequestParam(value = "orderBy", defaultValue = "updated desc") String orderBy,
                                              @RequestParam(value = "page", defaultValue = "1") int page,
                                              @RequestParam(value = "size", defaultValue = "10") int size) {
         initService();
-        PageInfo pageInfo = service.listAutomaticallyWithoutRelations(keywords, condition, relations, orderBy, page, size);
+        PageInfo pageInfo = service.listAutomaticallyWithoutRelations(keywords, condition, conditionRaw, relations, orderBy, page, size);
         if (StringUtils.isNotBlank(relations)) {
             pageInfo = service.listAutomaticallyWithRelations(pageInfo, relations);
         }
@@ -89,17 +91,19 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     /**
      * 按条件物理删除
      *
-     * @param condition 条件(小驼峰形式,SQL子语句)
+     * @param condition    条件(小驼峰形式,SQL子语句)
+     * @param conditionRaw 原生SQL条件片段(传了它 condition 作废)
      * @return 删除了多少条数据
      */
     @DeleteMapping
     @Override
-    public Result<Integer> delByConditionAutomatic(@RequestParam("condition") String condition) {
-        if (StringUtils.isBlank(condition)) {
+    public Result<Integer> delByConditionAutomatic(@RequestParam(value = "condition", defaultValue = "") String condition,
+                                                   @RequestParam(value = "conditionRaw", defaultValue = "") String conditionRaw) {
+        if (StringUtils.isBlank(condition) && StringUtils.isBlank(conditionRaw)) {
             throw new ServiceException(999902);
         }
         initService();
-        return ResultGenerator.genSuccessResult(service.delByConditionAutomatically(condition));
+        return ResultGenerator.genSuccessResult(service.delByConditionAutomatically(condition, conditionRaw));
     }
 
     /**
@@ -132,9 +136,10 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
 
     @GetMapping("/count")
     @Override
-    public Result<Integer> getCountByCondition(@RequestParam("condition") String condition) {
+    public Result<Integer> getCountByCondition(@RequestParam(value = "condition", defaultValue = "") String condition,
+                                               @RequestParam(value = "conditionRaw", defaultValue = "") String conditionRaw) {
         initService();
-        return ResultGenerator.genSuccessResult(service.getCountByCondition(condition));
+        return ResultGenerator.genSuccessResult(service.getCountByCondition(condition, conditionRaw));
     }
 
     private void initService() {

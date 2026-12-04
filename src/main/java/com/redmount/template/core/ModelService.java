@@ -39,12 +39,14 @@ public interface ModelService<T> {
     /**
      * 取符合条件的实体列表
      *
-     * @param keywords  关键字
-     * @param relations 关系数据
-     * @param orderBy   排序
+     * @param keywords     关键字
+     * @param condition    结构化条件(小驼峰形式)
+     * @param conditionRaw 原生SQL条件片段, 非空时 condition 作废
+     * @param relations    关系数据
+     * @param orderBy      排序
      * @return 带关系数据的排序的实体列表
      */
-    PageInfo listAutomaticallyWithoutRelations(String keywords, String condition, String relations, String orderBy, int page, int size);
+    PageInfo listAutomaticallyWithoutRelations(String keywords, String condition, String conditionRaw, String relations, String orderBy, int page, int size);
 
     /**
      * 自动保存
@@ -65,10 +67,11 @@ public interface ModelService<T> {
     /**
      * 按条件删除
      *
-     * @param condition 条件
+     * @param condition    结构化条件
+     * @param conditionRaw 原生SQL条件片段, 非空时 condition 作废
      * @return 删除的条数
      */
-    int delByConditionAutomatically(String condition);
+    int delByConditionAutomatically(String condition, String conditionRaw);
 
     /**
      * 加载一对一关系数据
@@ -282,10 +285,11 @@ public interface ModelService<T> {
     /**
      * 根据条件字符串取数量
      *
-     * @param conditionString 条件字符串
+     * @param conditionString 结构化条件字符串
+     * @param conditionRaw    原生SQL条件片段, 非空时 conditionString 作废
      * @return 符合条件的数量
      */
-    int getCountByCondition(String conditionString);
+    int getCountByCondition(String conditionString, String conditionRaw);
 
     /**
      * 根据条件取数量

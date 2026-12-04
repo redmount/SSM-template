@@ -26,7 +26,7 @@ public class RTestTeacherTTestClazz extends BaseDO implements Serializable {
     private String clazzPk;
 
     @Schema(description = "")
-    private String course;
+    private String name;
 
     @Schema(description = "")
     private Integer count;

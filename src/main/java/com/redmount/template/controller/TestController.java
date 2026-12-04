@@ -4,7 +4,6 @@ import com.redmount.template.core.AbstractController;
 import com.redmount.template.core.Controller;
 import com.redmount.template.core.Result;
 import com.redmount.template.core.ResultGenerator;
-import com.redmount.template.core.annotation.Token;
 import com.redmount.template.core.exception.ServiceException;
 import com.redmount.template.model.User;
 import com.redmount.template.service.ClazzService;
@@ -54,7 +53,6 @@ public class TestController {
         return ResultGenerator.genSuccessResult(1 / 0);
     }
 
-    @Token
     @PostMapping("/test/getUserByToken")
     public Result<User> getUserByToken() {
         User user = UserUtil.getUserByToken();

@@ -5,6 +5,7 @@ import com.redmount.template.base.repo.*;
 import com.redmount.template.core.annotation.Keywords;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.persistence.Column;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -63,7 +64,7 @@ public class ClazzModel extends TestClazz {
             baseDOMapperClass = RTestTeacherTTestClazzMapper.class, // 实际应该调用的Mapper类
             isRelation = true) // 表示是关系数据,此字段
     @Schema(description = "课程列表")
-    private RTestTeacherTTestClazz courseCount; // 班级与教师描述数据
+    private RTestTeacherTTestClazz course; // 班级与教师描述数据
 
     // @Keywords注解的应用
     // @Keywords注解只能标注在String类型上,否在在查询时会报错

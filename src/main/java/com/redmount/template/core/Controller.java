@@ -2,7 +2,6 @@ package com.redmount.template.core;
 
 import com.github.pagehelper.PageInfo;
 import io.swagger.v3.oas.annotations.Operation;
-import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.SortedMap;
 
@@ -38,16 +37,17 @@ public interface Controller<T> {
     /**
      * 取资源列表
      *
-     * @param keywords  关键字
-     * @param condition 条件(小驼峰形式,SQL子语句)
-     * @param relations 带的关系数据
-     * @param orderBy   排序(仅支持主表字段排序)
-     * @param page      取第几页
-     * @param size      每页第几条
+     * @param keywords     关键字
+     * @param condition    条件(小驼峰形式,SQL子语句)
+     * @param conditionRaw 原生SQL条件片段, 传了它则 condition 作废
+     * @param relations    带的关系数据
+     * @param orderBy      排序(仅支持主表字段排序)
+     * @param page         取第几页
+     * @param size         每页第几条
      * @return 带分页信息的实体列表
      */
     @Operation(summary = "取资源列表(带分页信息)")
-    Result<PageInfo<T>> listAutomatic(String keywords, String condition, String relations, String orderBy, int page, int size);
+    Result<PageInfo<T>> listAutomatic(String keywords, String condition, String conditionRaw, String relations, String orderBy, int page, int size);
 
     /**
      * 按pk取实体
@@ -71,19 +71,21 @@ public interface Controller<T> {
     /**
      * 按条件物理删除
      *
-     * @param condition 条件(小驼峰形式,SQL Where子语句)
+     * @param condition    条件(小驼峰形式,SQL Where子语句)
+     * @param conditionRaw 原生SQL条件片段, 传了它则 condition 作废
      * @return 删除了多少条数据
      */
     @Operation(summary = "按条件物理删除资源")
-    Result<Integer> delByConditionAutomatic(String condition);
+    Result<Integer> delByConditionAutomatic(String condition, String conditionRaw);
 
     /**
      * 按条件取数量
-     * @param condition 条件(小驼峰形式,SQL Where子语句)
+     * @param condition    条件(小驼峰形式,SQL Where子语句)
+     * @param conditionRaw 原生SQL条件片段, 传了它则 condition 作废
      * @return 符合条件的条数
      */
     @Operation(summary = "按条件取数量")
-    Result<Integer> getCountByCondition(@RequestParam("condition") String condition);
+    Result<Integer> getCountByCondition(String condition, String conditionRaw);
     /**
      * 取实体说明
      *

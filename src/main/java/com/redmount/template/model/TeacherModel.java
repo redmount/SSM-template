@@ -22,7 +22,7 @@ public class TeacherModel extends TestTeacher {
             relationDOMapperClass = RTestTeacherTTestClazzMapper.class,
             foreignProperty = "clazzPk",
             mainProperty = "teacherPk")
-    private List<ClazzModel> clazzes;
+    private List<ClazzModel> classes;
 
     @RelationData(baseDOClass = RTestTeacherTTestClazz.class, isRelation = true)
     @Schema(description = "教师和班级的关系描述数据")
