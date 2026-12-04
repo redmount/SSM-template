@@ -75,7 +75,8 @@ public class ConditionQueryBuilder {
     private void applyScalarAtom(Example.Criteria criteria, Class<?> ownerClass, String property,
                                  ConditionAtom.Operator operator, List<String> values) {
         if (!ReflectUtil.containsProperty(ownerClass, property)) {
-            throw new ServiceException(100010);
+            // 这里拼错的是字段名, 不是关系路径, 用 100018 才能给出对得上的提示
+            throw new ServiceException(100018);
         }
         String value = values == null || values.isEmpty() ? null : values.get(0);
         switch (operator) {
@@ -164,7 +165,7 @@ public class ConditionQueryBuilder {
         }
         Hop last = hops.get(hops.size() - 1);
         if (!ReflectUtil.containsProperty(last.targetDO, atom.getScalarProperty())) {
-            throw new ServiceException(100010);
+            throw new ServiceException(100018);
         }
         return hops;
     }

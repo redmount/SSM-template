@@ -2,7 +2,7 @@ package com.redmount.template.core.aspect;
 
 import com.redmount.template.util.RequestUtil;
 import org.aspectj.lang.JoinPoint;
-import org.aspectj.lang.annotation.AfterReturning;
+import org.aspectj.lang.annotation.After;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 import org.aspectj.lang.annotation.Pointcut;
@@ -59,11 +59,17 @@ public class WebLogAspect {
         }
     }
 
-    @AfterReturning("webLog()")
+    @After("webLog()")
     public void doAfterReturning(JoinPoint joinPoint) {
-        // 处理完请求，返回内容
-        logger.info("WebLogAspect.doAfterReturning()");
-        logger.info("耗时（毫秒） : " + (System.currentTimeMillis() - startTime.get()));
-        logger.info("-----------------------请求结束" + startTime + "-----------------------");
+        // 用 @After 而不是 @AfterReturning: 异常路径也要清理, 否则线程池复用线程时 ThreadLocal 会残留
+        try {
+            Long start = startTime.get();
+            if (start != null) {
+                logger.info("耗时（毫秒） : " + (System.currentTimeMillis() - start));
+            }
+            logger.info("-----------------------请求结束-----------------------");
+        } finally {
+            startTime.remove();
+        }
     }
 }

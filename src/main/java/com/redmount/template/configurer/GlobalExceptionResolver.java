@@ -5,6 +5,7 @@ import com.redmount.template.core.Result;
 import com.redmount.template.core.ResultCode;
 import com.redmount.template.core.exception.AuthorizationException;
 import com.redmount.template.core.exception.ServiceException;
+import com.redmount.template.core.exception.TechnicalException;
 import com.redmount.template.util.RequestUtil;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -45,14 +46,25 @@ public class GlobalExceptionResolver implements HandlerExceptionResolver {
     @Override
     public ModelAndView resolveException(HttpServletRequest request, HttpServletResponse response,
                                          Object handler, Exception e) {
-        // Spring 内置的客户端错误异常(405 方法不支持 / 415 媒体类型 / 400 参数类型不匹配或绑定失败等)
-        // 一律交回默认的异常处理器, 否则会被下面的通用分支包装成 500, 前端据状态码判断错误类型会失真。
-        // 注意: Spring 7 的 MethodArgumentTypeMismatchException 只继承 TypeMismatchException, 并未实现 ErrorResponse,
-        // 因此需要一并判断 TypeMismatchException / BindException。
+        // 客户端错误(400/405/415)统一成和其他接口一致的 Result 结构.
+        // 之前这类异常直接交回 Spring 默认处理器, 返回的是 {"timestamp","status","error","path"},
+        // 和项目自己的 {"code","message","data"} 完全不是一回事, 前端需要写两套解析逻辑.
+        if (e instanceof org.springframework.http.converter.HttpMessageNotReadableException) {
+            return writeClientError(request, response, 400, "请求体不是合法的 JSON, 或字段类型不匹配");
+        }
+        if (e instanceof org.springframework.web.HttpRequestMethodNotSupportedException) {
+            return writeClientError(request, response, 405, "接口 [" + request.getRequestURI() + "] 不支持 " + request.getMethod() + " 方法");
+        }
+        if (e instanceof org.springframework.web.HttpMediaTypeNotSupportedException) {
+            return writeClientError(request, response, 415, "不支持的 Content-Type, 请使用 application/json");
+        }
+        if (e instanceof org.springframework.beans.TypeMismatchException
+                || e instanceof org.springframework.validation.BindException) {
+            return writeClientError(request, response, 400, "请求参数不合法: " + e.getMessage());
+        }
+        // 其余 Spring 内置的 ErrorResponse 仍交回默认处理链
         if (!(e instanceof org.springframework.web.servlet.resource.NoResourceFoundException)
-                && (e instanceof org.springframework.web.ErrorResponse
-                || e instanceof org.springframework.beans.TypeMismatchException
-                || e instanceof org.springframework.validation.BindException)) {
+                && e instanceof org.springframework.web.ErrorResponse) {
             return null;
         }
         logger.info("------------------------异常开始------------------------");
@@ -77,6 +89,22 @@ public class GlobalExceptionResolver implements HandlerExceptionResolver {
             logger.info(e.getMessage());
         } else if (e instanceof AuthorizationException) {
             result.setCode(ResultCode.UNAUTHORIZED).setMessage(e.getMessage());
+        } else if (e instanceof TechnicalException) {
+            // 技术故障: 与 412 业务异常平级, HTTP 500 + 5xxxxx 段业务码
+            TechnicalException technicalException = (TechnicalException) e;
+            result.setCode(ResultCode.INTERNAL_SERVER_ERROR)
+                    .setException(technicalException.getException())
+                    .setMessage(technicalException.getException().getTitle())
+                    .setData(null);
+            logger.error("技术故障 code={}: {}", technicalException.getCode(), technicalException.getMessage(), e);
+        } else if (e instanceof org.springframework.dao.DataAccessException) {
+            // 没有被业务代码包装的数据库异常, 同样按技术故障返回, 不再退化成无结构的 500 错误页
+            TechnicalException technicalException = TechnicalException.databaseFailure(e);
+            result.setCode(ResultCode.INTERNAL_SERVER_ERROR)
+                    .setException(technicalException.getException())
+                    .setMessage(technicalException.getException().getTitle())
+                    .setData(null);
+            logger.error("技术故障(数据库) code={}: {}", technicalException.getCode(), technicalException.getMessage(), e);
         } else if (e instanceof NoHandlerFoundException
                 || e instanceof org.springframework.web.servlet.resource.NoResourceFoundException) {
             // Spring 6.1+ 找不到静态资源/处理器时抛 NoResourceFoundException(继承自 ServletException),
@@ -104,6 +132,15 @@ public class GlobalExceptionResolver implements HandlerExceptionResolver {
         }
         responseResult(response, result);
         logger.info("------------------------异常结束------------------------");
+        return new ModelAndView();
+    }
+
+    private ModelAndView writeClientError(HttpServletRequest request, HttpServletResponse response, int status, String message) {
+        logger.warn("客户端请求错误 {} {} -> {}: {}", request.getMethod(), request.getRequestURI(), status, message);
+        Result result = new Result();
+        result.setCode(status);
+        result.setMessage(message);
+        responseResult(response, result);
         return new ModelAndView();
     }
 

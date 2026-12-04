@@ -7,9 +7,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("externalFile")
 public class ExternalFileController {
-    @Value("${ali-oss-access-key}")
+    @Value("${ali-oss-access-key:}")
     private String aliOSSAccessKey;
 
-    @Value("${ali-oss-bucket-address}")
+    @Value("${ali-oss-bucket-address:}")
     private String aliOSSBucketAddress;
 }

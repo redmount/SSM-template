@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.atomic.AtomicInteger;
 
-@ServerEndpoint(value = "/")
+@ServerEndpoint(value = "/ws")
 @Component
 public class WebSocketServer {
 

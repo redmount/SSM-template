@@ -2,6 +2,7 @@ package com.redmount.template.core;
 
 import com.github.pagehelper.PageInfo;
 import com.redmount.template.configurer.PresentFieldCapturingFilter;
+import com.redmount.template.core.exception.AuthorizationException;
 import com.redmount.template.core.exception.ServiceException;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,6 +15,16 @@ import java.util.Set;
 import java.util.SortedMap;
 
 public abstract class AbstractController<T extends BaseDO> implements Controller<T> {
+
+    /**
+     * 未显式指定 size 时的默认每页条数
+     */
+    private static final int DEFAULT_PAGE_SIZE = 10;
+
+    /**
+     * 单页最大条数, 防止一次拉全表
+     */
+    private static final int MAX_PAGE_SIZE = 200;
 
     /**
      * 当前的运行模式
@@ -60,7 +71,11 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
                                              @RequestParam(value = "page", defaultValue = "1") int page,
                                              @RequestParam(value = "size", defaultValue = "10") int size) {
         initService();
-        PageInfo pageInfo = service.listAutomaticallyWithoutRelations(keywords, condition, conditionRaw, relations, orderBy, page, size);
+        // 分页参数归一化: page 至少为 1, size 限定在 1~MAX_PAGE_SIZE.
+        // 之前 size<=0 会走到 PageHelper 的 pageSizeZero, 变成"一次查全表", 大表上是明显的风险点.
+        int safePage = Math.max(page, 1);
+        int safeSize = size <= 0 ? DEFAULT_PAGE_SIZE : Math.min(size, MAX_PAGE_SIZE);
+        PageInfo pageInfo = service.listAutomaticallyWithoutRelations(keywords, condition, conditionRaw, relations, orderBy, safePage, safeSize);
         if (StringUtils.isNotBlank(relations)) {
             pageInfo = service.listAutomaticallyWithRelations(pageInfo, relations);
         }
@@ -78,7 +93,11 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @Override
     public Result<T> getAutomatic(@PathVariable String pk, @RequestParam(defaultValue = "") String relations) {
         initService();
-        return ResultGenerator.genSuccessResult((T) service.getAutomatically(pk, relations));
+        T model = (T) service.getAutomatically(pk, relations);
+        if (model == null) {
+            throw new ServiceException(100017);
+        }
+        return ResultGenerator.genSuccessResult(model);
     }
 
     /**
@@ -106,7 +125,7 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     public Result<Integer> delByConditionAutomatic(@RequestParam(value = "condition", defaultValue = "") String condition,
                                                    @RequestParam(value = "conditionRaw", defaultValue = "") String conditionRaw) {
         if (StringUtils.isBlank(condition) && StringUtils.isBlank(conditionRaw)) {
-            throw new ServiceException(999902);
+            throw new ServiceException(100016);
         }
         initService();
         return ResultGenerator.genSuccessResult(service.delByConditionAutomatically(condition, conditionRaw));
@@ -238,11 +257,8 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @GetMapping("/schema")
     public Result<SortedMap<String,Object>> getSchema() {
         if (!"dev".equalsIgnoreCase(env)) {
-            try {
-                throw new Exception("禁止访问");
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
+            // schema 会暴露完整表结构与关系定义, 非 dev 环境必须真的拒绝, 而不是只打一行日志
+            throw new AuthorizationException("实体结构接口仅在 dev 环境开放");
         }
         initService();
         return ResultGenerator.genSuccessResult(service.getSchema());

@@ -17,12 +17,13 @@ token:
   expireTime: 3600000
 
 # logback配置
-debug: true
+debug: false
 logging:
-  path: /opt
-  file: /opt/stdout.log
   level:
     root: INFO
+    # tk.mybatis 的扫描器已经登记了全部 Mapper; mybatis-spring-boot-starter 的兜底扫描器
+    # 还会再扫一遍启动类所在包, 找不到接口时会打一条无意义的 WARN, 这里降噪
+    org.mybatis.spring.mapper.ClassPathMapperScanner: ERROR
     org:
       springframework:
         web: INFO

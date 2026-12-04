@@ -37,12 +37,16 @@ public class ClazzModel extends TestClazz {
 
     // 一对多关系,主表的主键记录在从表中
     // 学生知道自己属于哪个班级,而班级不知道自己的学生都由哪些.
+    // 类型用 StudentModel 而不是裸 TestStudent: 学生自己也有关系(如历次成绩),
+    // 只有声明成 Model, relations 里的 students.examRecords 才能继续往下走.
+    // 学生身上的 clazz 指回本类, 这里允许成环 —— 展开深度完全由请求的 relations 决定,
+    // 没在 relations 里列出来的层级不会被查询, 也就不会无限递归.
     @RelationData(baseDOClass = TestStudent.class, // 实际关联的DO的类型
             baseDOMapperClass = TestStudentMapper.class, // 实际应该调用的Mapper类
             mainProperty = "clazzPk", // 在这个DO中,哪个属性代表本类的实体 // 在表结构中,每个学生都记录了自己属于哪个班级,字段为"clazz_pk",对应的Java属性名为"clazzPk"
             isOneToMany = true) // 一对多关系,会查询出多条对象
     @Schema(description = "学生列表") // Swagger注解
-    private List<TestStudent> students; // 学生列表属性
+    private List<StudentModel> students; // 学生列表属性
 
     // 多对多关系,通过中间关系表来描述与是否存在关系
     // 班级不知道自己有哪些老师,老师也不知道自己有哪些班级,但是中间表知道
@@ -65,6 +69,15 @@ public class ClazzModel extends TestClazz {
             isRelation = true) // 表示是关系数据,此字段
     @Schema(description = "课程列表")
     private RTestTeacherTTestClazz course; // 班级与教师描述数据
+
+    // 一对多关系: 本班的所有考试, 考试表里存 clazz_pk
+    // 这是多层嵌套的顶层: 班级 -> 考试 -> 成绩记录 -> 单科成绩
+    @RelationData(baseDOClass = TestExam.class,
+            baseDOMapperClass = TestExamMapper.class,
+            mainProperty = "clazzPk",
+            isOneToMany = true)
+    @Schema(description = "考试列表")
+    private List<ExamModel> exams;
 
     // @Keywords注解的应用
     // @Keywords注解只能标注在String类型上,否在在查询时会报错

@@ -77,8 +77,8 @@ public class ModelCommentGenerator extends MapperPlugin {
         }
     }
 
-    public boolean clientGenerated(Interface interfaze, TopLevelClass topLevelClass, IntrospectedTable introspectedTable) {
-        super.clientGenerated(interfaze, topLevelClass, introspectedTable);
+    public boolean clientGenerated(Interface interfaze, IntrospectedTable introspectedTable) {
+        super.clientGenerated(interfaze, introspectedTable);
         if (this.cacheMapper) {
             interfaze.addAnnotation("@CacheNamespace");
             interfaze.addImportedType(new FullyQualifiedJavaType("org.apache.ibatis.annotations.CacheNamespace"));
@@ -90,7 +90,7 @@ public class ModelCommentGenerator extends MapperPlugin {
         super.modelBaseRecordClassGenerated(topLevelClass, introspectedTable);
         impSerializableInterface(topLevelClass, introspectedTable);
         addFieldEnum(topLevelClass, introspectedTable);
-        addClassComment(topLevelClass);
+        // addClassComment(topLevelClass); // 由 MapperPlugin 输出表注释, 避免 javadoc 交错
         swaggerApiAnnotation(topLevelClass, introspectedTable);
         columnTypeAnnotation(topLevelClass, introspectedTable);
         if (lombokEnabled) {
@@ -124,7 +124,7 @@ public class ModelCommentGenerator extends MapperPlugin {
         super.modelPrimaryKeyClassGenerated(topLevelClass, introspectedTable);
         impSerializableInterface(topLevelClass, introspectedTable);
         addFieldEnum(topLevelClass, introspectedTable);
-        addClassComment(topLevelClass);
+        // addClassComment(topLevelClass); // 由 MapperPlugin 输出表注释, 避免 javadoc 交错
         swaggerApiAnnotation(topLevelClass, introspectedTable);
         columnTypeAnnotation(topLevelClass, introspectedTable);
         return true;
@@ -135,7 +135,7 @@ public class ModelCommentGenerator extends MapperPlugin {
         super.modelRecordWithBLOBsClassGenerated(topLevelClass, introspectedTable);
         impSerializableInterface(topLevelClass, introspectedTable);
         addFieldEnum(topLevelClass, introspectedTable);
-        addClassComment(topLevelClass);
+        // addClassComment(topLevelClass); // 由 MapperPlugin 输出表注释, 避免 javadoc 交错
         swaggerApiAnnotation(topLevelClass, introspectedTable);
         columnTypeAnnotation(topLevelClass, introspectedTable);
         return false;
@@ -183,10 +183,9 @@ public class ModelCommentGenerator extends MapperPlugin {
     private void swaggerApiAnnotation(TopLevelClass topLevelClass, IntrospectedTable introspectedTable) {
         Iterator<Field> i$;
         if (this.swaggerApiEnabled) {
-            String apiModel = "io.swagger.annotations.ApiModel";
-            String apiModelProperty = "io.swagger.annotations.ApiModelProperty";
-            topLevelClass.addImportedType(apiModel);
-            topLevelClass.addImportedType(apiModelProperty);
+            // Swagger 3 (springdoc) 注解: 项目升级后已不再依赖 swagger 2 的 io.swagger.annotations
+            String schemaAnnotation = "io.swagger.v3.oas.annotations.media.Schema";
+            topLevelClass.addImportedType(schemaAnnotation);
             topLevelClass.addImportedType(ProjectConstant.BASE_PACKAGE + ".core.annotation.Validate");
             String remarks = introspectedTable.getRemarks();
             if (StringUtil.isEmpty(remarks)) {
@@ -200,7 +199,7 @@ public class ModelCommentGenerator extends MapperPlugin {
                 remarks = remarks.substring(0, remarks.length() - 1) + "对象";
             }
             remarks = topLevelClass.getType().getShortName() + "（" + remarks + "）";
-            topLevelClass.addAnnotation("@ApiModel(\"" + remarks + "\")");
+            topLevelClass.addAnnotation("@Schema(description = \"" + remarks + "\")");
             List<Field> fields = topLevelClass.getFields();
             for (i$ = fields.iterator(); i$.hasNext(); ) {
                 Field field = (Field) i$.next();
@@ -215,7 +214,7 @@ public class ModelCommentGenerator extends MapperPlugin {
                             remark = remark.replaceAll("\r", " ");
                             remark = remark.trim();
                         }
-                        field.addAnnotation("@ApiModelProperty(value = \"" + remark + "\")");
+                        field.addAnnotation("@Schema(description = \"" + remark + "\")");
                         /// 验证相关注解
                         List<String> validateAnnoatationValues = new ArrayList<>();
                         if (!introspectedColumn.isNullable()) {
@@ -256,7 +255,7 @@ public class ModelCommentGenerator extends MapperPlugin {
     }
 
     private void addClassComment(TopLevelClass topLevelClass) {
-        topLevelClass.addFormattedJavadoc(new StringBuilder("实体类请不要修改，如有改变请从数据库重新生成"), 0);
+        topLevelClass.addJavaDocLine("实体类请不要修改，如有改变请从数据库重新生成");
     }
 
     private void addFieldEnum(TopLevelClass topLevelClass, IntrospectedTable introspectedTable) {
@@ -281,22 +280,18 @@ public class ModelCommentGenerator extends MapperPlugin {
             enum1.addEnumConstant(enumConstant.toString());
 
             //java字段
-            Field field = new Field();
+            Field field = new Field(javaFieldName, new FullyQualifiedJavaType("String"));
             field.setVisibility(JavaVisibility.PRIVATE);
             field.setStatic(false);
-            field.setType(new FullyQualifiedJavaType("String"));
-            field.setName(javaFieldName);
             enum1.addField(field);
             //db字段
-            Field field1 = new Field();
+            Field field1 = new Field(dbFieldName, new FullyQualifiedJavaType("String"));
             field1.setVisibility(JavaVisibility.PRIVATE);
             field1.setStatic(false);
-            field1.setType(new FullyQualifiedJavaType("String"));
-            field1.setName(dbFieldName);
             enum1.addField(field1);
 
             //构造器
-            Method method = new Method();
+            Method method = new Method(enumName);
             method.setConstructor(true);
             method.setVisibility(JavaVisibility.DEFAULT);
             method.setStatic(false);
@@ -309,7 +304,7 @@ public class ModelCommentGenerator extends MapperPlugin {
 
 
             //方法
-            Method getMethod = new Method();
+            Method getMethod = new Method(javaFieldName);
             getMethod.setConstructor(false);
             getMethod.setVisibility(JavaVisibility.PUBLIC);
             getMethod.setStatic(false);
@@ -318,7 +313,7 @@ public class ModelCommentGenerator extends MapperPlugin {
             getMethod.setReturnType(new FullyQualifiedJavaType("String"));
             enum1.addMethod(getMethod);
 
-            Method getMethod1 = new Method();
+            Method getMethod1 = new Method(dbFieldName);
             getMethod1.setConstructor(false);
             getMethod1.setVisibility(JavaVisibility.PUBLIC);
             getMethod1.setStatic(false);
@@ -351,3 +346,4 @@ public class ModelCommentGenerator extends MapperPlugin {
     public static void main(String[] args) {
     }
 }
+

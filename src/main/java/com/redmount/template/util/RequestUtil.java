@@ -2,8 +2,17 @@ package com.redmount.template.util;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.Enumeration;
+import java.util.Locale;
+import java.util.Set;
 
 public class RequestUtil {
+
+    /**
+     * 日志里必须脱敏的请求头, 避免 token / session 被写进日志文件
+     */
+    private static final Set<String> SENSITIVE_HEADERS = Set.of(
+            "authorization", "token", "x-token", "access-token", "cookie", "set-cookie", "proxy-authorization");
+
     public static String getHeaderStringFromRequest(HttpServletRequest request) {
         StringBuilder sb = new StringBuilder();
         Enumeration enu = request.getHeaderNames();
@@ -12,7 +21,11 @@ public class RequestUtil {
             headerName = enu.nextElement().toString();
             sb.append(headerName);
             sb.append(":");
-            sb.append(request.getHeader(headerName));
+            if (SENSITIVE_HEADERS.contains(headerName.toLowerCase(Locale.ROOT))) {
+                sb.append("***");
+            } else {
+                sb.append(request.getHeader(headerName));
+            }
             sb.append(",");
         }
         return sb.toString();

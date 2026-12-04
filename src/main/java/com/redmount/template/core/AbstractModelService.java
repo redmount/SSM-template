@@ -1,6 +1,5 @@
 package com.redmount.template.core;
 
-import com.alibaba.fastjson2.JSON;
 import com.github.pagehelper.PageHelper;
 import com.github.pagehelper.PageInfo;
 import com.redmount.template.core.annotation.LogicDelete;
@@ -13,6 +12,10 @@ import com.redmount.template.core.relation.ModelServiceRegistry;
 import com.redmount.template.core.relation.RelationCardinality;
 import com.redmount.template.core.relation.RelationEdge;
 import com.redmount.template.core.relation.RelationGraph;
+import com.redmount.template.core.relation.RelationLoader;
+import com.redmount.template.core.relation.RelationWriteSupport;
+import com.redmount.template.core.relation.RelationWriter;
+import com.redmount.template.core.security.SqlGuard;
 import com.redmount.template.system.model.SysServiceException;
 import com.redmount.template.util.NameUtil;
 import com.redmount.template.util.ReflectUtil;
@@ -28,15 +31,13 @@ import tk.mybatis.mapper.entity.Condition;
 import tk.mybatis.mapper.entity.Example;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.util.*;
 
 public abstract class AbstractModelService<T extends BaseDO> implements ModelService<T> {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractModelService.class);
-
-    private Mapper mapper;
 
     @Autowired
     private SqlSession sqlSession;
@@ -60,12 +61,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     private ModelServiceRegistry modelServiceRegistry;
 
     /**
-     * 嵌套保存的最大层数, 防止前端递一棵巨大的树进来
-     */
-    private static final int MAX_RELATION_DEPTH = 4;
-
-    /**
-     * 当前线程的保存深度, 跨 Service 递归时共享
+     * 当前线程的保存深度, 跨 Service 递归时共享.
+     * <p>
+     * 只用来判断"是不是最外层调用"(root 才走 beforeSaveModel/afterSaveModel),
+     * <b>不再用来限制嵌套层数</b>: 存多深由前端传的树决定, 框架不截断。
+     * 前端递进来的是一棵有界的 JSON 树, 递归次数等于树的深度, 本身不会自我循环。
      */
     private static final ThreadLocal<Integer> SAVE_DEPTH = ThreadLocal.withInitial(() -> 0);
 
@@ -100,7 +100,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         if (StringUtils.isBlank(pk)) {
             return null;
         }
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         if (mapper == null) {
             throw new RuntimeException(modelClass.getName() + "没有RelationData注解");
         }
@@ -125,104 +125,10 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     public T getAutomaticallyWithModel(T model, String relations) {
         if (StringUtils.isNotBlank(relations)) {
-            loadRelationsRecursively(model, modelClass, RelationPathNode.parse(relations));
+            // 单条也走批量化实现(只有一个元素的批量), 与列表装载共用同一套语义
+            relationLoader().loadOne(model, RelationPathNode.parse(relations));
         }
         return afterGetModel(model, relations);
-    }
-
-    /**
-     * 按解析好的关系路径树逐层挂关系, 支持多级(adviser.classes)与并列路径
-     *
-     * @param model              当前要挂关系的对象
-     * @param currentModelClass  当前对象的 Model 类, 用于提示日志
-     * @param nodes              本层要挂的关系字段
-     */
-    @SuppressWarnings("unchecked")
-    private void loadRelationsRecursively(Object model, Class<?> currentModelClass, Map<String, RelationPathNode> nodes) {
-        if (model == null || nodes == null || nodes.isEmpty()) {
-            return;
-        }
-        for (RelationPathNode node : nodes.values()) {
-            Field field = ReflectUtil.getDeclaredField(model, node.getField());
-            if (field == null) {
-                log.warn("relations 中的关系字段不存在, 已忽略: {}.{}", currentModelClass.getSimpleName(), node.getField());
-                continue;
-            }
-            RelationData fieldRelationDataAnnotation = field.getAnnotation(RelationData.class);
-            if (fieldRelationDataAnnotation == null) {
-                log.warn("relations 中的字段未标注 @RelationData, 已忽略: {}.{}", currentModelClass.getSimpleName(), node.getField());
-                continue;
-            }
-            if (fieldRelationDataAnnotation.isRelation()) {
-                log.warn("关系描述字段不能展开, 已忽略: {}.{}", currentModelClass.getSimpleName(), node.getField());
-                continue;
-            }
-            T currentModel = (T) model;
-            if (fieldRelationDataAnnotation.isOneToMany()) {
-                loadOneToManyRelation(currentModel, field);
-            } else if (fieldRelationDataAnnotation.isManyToMany()) {
-                loadManyToManyRelation(currentModel, field);
-            } else {
-                loadOneToOneRelation(currentModel, field);
-            }
-            if (!node.hasChildren()) {
-                continue;
-            }
-            recurseIntoLoadedValue(ReflectUtil.getFieldValue(model, field.getName()), currentModelClass, node.getField(), node.getChildren());
-        }
-    }
-
-    /**
-     * 对刚查出来的关系数据继续往下挂关系
-     * 只沿着"本来就是 Model"的对象往下走: 是否把 DO 扩展成 Model 由开发者在字段声明里决定, 框架不代劳
-     *
-     * @param loadedValue       刚查出来的关系数据(单体或列表)
-     * @param currentModelClass 当前对象的 Model 类, 仅用于日志
-     * @param fieldName         关系字段名, 仅用于日志
-     * @param children          下一层要挂的关系字段
-     */
-    private void recurseIntoLoadedValue(Object loadedValue, Class<?> currentModelClass, String fieldName, Map<String, RelationPathNode> children) {
-        if (loadedValue instanceof List) {
-            for (Object item : (List<?>) loadedValue) {
-                recurseIntoLoadedItem(item, currentModelClass, fieldName, children);
-            }
-            return;
-        }
-        recurseIntoLoadedItem(loadedValue, currentModelClass, fieldName, children);
-    }
-
-    /**
-     * 单个关系对象继续往下挂关系
-     *
-     * @param item              关系数据对象
-     * @param currentModelClass 当前对象的 Model 类, 仅用于日志
-     * @param fieldName         关系字段名, 仅用于日志
-     * @param children          下一层要挂的关系字段
-     */
-    private void recurseIntoLoadedItem(Object item, Class<?> currentModelClass, String fieldName, Map<String, RelationPathNode> children) {
-        if (item == null) {
-            return;
-        }
-        if (!isModelClass(item.getClass())) {
-            // 裸 DO 不带关系字段, 也没被开发者扩展成 Model, 到此为止
-            log.warn("{}.{} 取到的是 {} (非 Model), 不再往下展开", currentModelClass.getSimpleName(), fieldName, item.getClass().getSimpleName());
-            return;
-        }
-        loadRelationsRecursively(item, item.getClass(), children);
-    }
-
-    /**
-     * 判断一个类是不是 Model(带类级 @RelationData 且指向另一个 DO)
-     *
-     * @param clazz 待判断的类
-     * @return 是 Model 返回 true
-     */
-    private boolean isModelClass(Class<?> clazz) {
-        if (clazz == null || clazz.isInterface() || Modifier.isAbstract(clazz.getModifiers())) {
-            return false;
-        }
-        RelationData annotation = clazz.getAnnotation(RelationData.class);
-        return annotation != null && !annotation.baseDOClass().equals(clazz);
     }
 
     /**
@@ -234,10 +140,17 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public PageInfo listAutomaticallyWithRelations(PageInfo pageInfo, String relations) {
-        List<Object> resultWithRelations = new ArrayList<>();
         List<T> list = pageInfo.getList();
+        if (list == null || list.isEmpty()) {
+            return pageInfo;
+        }
+        if (StringUtils.isNotBlank(relations)) {
+            // 批量装载: 每层关系只发一条 SQL, 不再对列表里的每条记录各查一次
+            relationLoader().loadBatch(list, RelationPathNode.parse(relations));
+        }
+        List<Object> resultWithRelations = new ArrayList<>(list.size());
         for (T item : list) {
-            resultWithRelations.add(getAutomaticallyWithModel(item, relations));
+            resultWithRelations.add(afterGetModel(item, relations));
         }
         pageInfo.setList(resultWithRelations);
         return pageInfo;
@@ -261,7 +174,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         PageInfo pageInfo = null;
         String rawCondition = normalizeRawCondition(conditionRaw);
         try {
-            mapper = (Mapper) sqlSession.getMapper(modelAnnotation.baseDOMapperClass());
+            Mapper mapper = (Mapper) sqlSession.getMapper(modelAnnotation.baseDOMapperClass());
             Example example = new Condition(modelAnnotation.baseDOClass());
             Condition.Criteria criteriaKeywords = example.createCriteria();
             Condition.Criteria criteriaCondition = example.createCriteria();
@@ -286,7 +199,8 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 example.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
             }
             if (StringUtils.isNotBlank(orderBy)) {
-                example.setOrderByClause(NameUtil.toUnderline(orderBy));
+                // 排序字段必须是实体上真实存在的属性, 杜绝把任意表达式拼进 order by
+                example.setOrderByClause(SqlGuard.checkOrderBy(orderBy, modelClass));
             }
 
             PageHelper.startPage(page, size);
@@ -325,10 +239,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Transactional(rollbackFor = Exception.class)
     public T saveAutomatically(T model, boolean forceSaveNull) {
         int depth = SAVE_DEPTH.get();
-        if (depth > MAX_RELATION_DEPTH) {
-            log.warn("{} 的关系嵌套超过 {} 层, 停止继续向下保存: pk={}", modelClass.getSimpleName(), MAX_RELATION_DEPTH, model.getPk());
-            return model;
-        }
         SAVE_DEPTH.set(depth + 1);
         try {
             boolean isRoot = depth == 0;
@@ -340,7 +250,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             List<Field> relationFields;
             Object currentFieldValue;
 
-            mapper = initMainMapper();
+            Mapper mapper = initMainMapper();
             if (StringUtils.isBlank(mainPk)) {
                 mainPk = UUID.randomUUID().toString();
                 model.setPk(mainPk);
@@ -353,7 +263,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 // presentFields 非空说明这是 JSON 请求, 可以安全地做整行覆盖.
                 boolean forceWriteMainRow = forceSaveNull && model.getPresentFields() != null
                         && !model.getPresentFields().isEmpty();
-                if (forceWriteMainRow || hasUpdatableColumn(model)) {
+                if (forceWriteMainRow || relationWriteSupport().hasUpdatableColumn(model)) {
                     if (forceSaveNull) {
                         // PUT 是全量修改: 标量列按 body 写, 没传的写成 NULL, 不回填.
                         // 只把"关系字段没出现在 body 里"的一对一外键列补回原值, 免得改个名字把关系清掉。
@@ -361,14 +271,14 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                         // PUT 的语义是全量修改, pk 必须已存在. 一行也没改到说明这条记录不存在,
                         // 按业务异常报出去, 不能静默返回 200 让调用方以为改成功了.
                         if (mapper.updateByPrimaryKey(model) == 0) {
-                            throw buildRecordNotFoundException(mainPk);
+                            throw relationWriteSupport().recordNotFound(mainPk);
                         }
                     } else {
                         int updated = mapper.updateByPrimaryKeySelective(model);
                         // 一行也没改到: 记录不存在, 或者值本来就没变化(部分驱动把未变更也算 0).
                         // 用主键再确认一次, 真不存在就报业务异常, 不能让前端以为改成功了.
                         if (updated == 0 && mapper.selectByPrimaryKey(mainPk) == null) {
-                            throw buildRecordNotFoundException(mainPk);
+                            throw relationWriteSupport().recordNotFound(mainPk);
                         }
                     }
                 } else {
@@ -390,11 +300,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 if (currentFieldValue == null) {
                     // PUT 里显式 null = 解除这一层关系, 实体本身不删; POST/PATCH 里 null = 不动
                     if (forceSaveNull) {
-                        clearRelation(model, currentField, currentField.getAnnotation(RelationData.class));
+                        relationWriter().clearRelation(model, currentField, currentField.getAnnotation(RelationData.class));
                     }
                     continue;
                 }
-                saveRelationByEdge(model, edge, currentFieldValue);
+                relationWriter().saveRelationByEdge(model, edge, currentFieldValue);
             }
             mapper = initMainMapper();
             model.setUpdated(new Date());
@@ -424,7 +334,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         if (presentFields == null || presentFields.isEmpty()) {
             return;
         }
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         Object currentRow = mapper.selectByPrimaryKey(mainPk);
         if (currentRow == null) {
             return;
@@ -470,116 +380,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @param value 本次传入的关系值
      */
     @SuppressWarnings("unchecked")
-    private void saveRelationByEdge(T model, RelationEdge edge, Object value) {
-        switch (edge.getCardinality()) {
-            case ONE_TO_ONE_MAIN_HOLDS_KEY:
-            case ONE_TO_ONE_CHILD_HOLDS_KEY:
-                saveOneToOneByEdge(model, edge, (BaseDO) value);
-                break;
-            case ONE_TO_MANY:
-                saveOneToManyByEdge(model, edge, (List<Object>) value);
-                break;
-            case MANY_TO_MANY:
-                saveManyToManyByEdge(model, edge, (List<Object>) value);
-                break;
-            default:
-                break;
-        }
-    }
-
-    /**
-     * 保存一对一关系.
-     * 外键在主表: 先把子对象存出来(可能是新对象), 再把它的 pk 写回主表外键;
-     * 外键在子表: 先把主表 pk 写到子对象外键上, 再存子对象。
-     *
-     * @param model 主实体
-     * @param edge  关系边
-     * @param child 子对象
-     */
-    private void saveOneToOneByEdge(T model, RelationEdge edge, BaseDO child) {
-        if (edge.getCardinality() == RelationCardinality.ONE_TO_ONE_MAIN_HOLDS_KEY) {
-            saveChildDO(child, edge.getTargetMapperClass());
-            ReflectUtil.setFieldValue(model, edge.getForeignProperty(), child.getPk());
-        } else {
-            ReflectUtil.setFieldValue(child, edge.getMainProperty(), model.getPk());
-            saveChildDO(child, edge.getTargetMapperClass());
-        }
-    }
-
-    /**
-     * 保存一对多关系: 先摘掉旧的, 再逐个存子对象并挂回
-     *
-     * @param model  主实体
-     * @param edge   关系边
-     * @param children 子对象列表
-     */
-    private void saveOneToManyByEdge(T model, RelationEdge edge, List<Object> children) {
-        detachChildren(edge.getTargetMapperClass(), edge.getTargetDOClass(), edge.getMainProperty(), model.getPk());
-        for (Object item : children) {
-            BaseDO child = (BaseDO) item;
-            ReflectUtil.setFieldValue(child, edge.getMainProperty(), model.getPk());
-            saveChildDO(child, edge.getTargetMapperClass());
-        }
-    }
-
-    /**
-     * 保存一个子对象.
-     * 子对象本身是 Model(有独立 Service)时, 交给它自己的 Service 递归保存, 从而支持多层嵌套;
-     * 否则按本关系的 Mapper 直接写单表。
-     *
-     * @param child       子对象
-     * @param mapperClass 子对象所在表的 Mapper
-     */
-    @SuppressWarnings("unchecked")
-    private void saveChildDO(BaseDO child, Class<?> mapperClass) {
-        if (child == null) {
-            return;
-        }
-        ModelService childService = modelServiceRegistry.findByModelClass(child.getClass());
-        if (childService != null && !child.getClass().equals(modelClass)) {
-            // 子层永远按"增量"保存: 父层的 PUT 语义不应该连带清空子实体自己的关系
-            childService.saveAutomatically(child, false);
-            return;
-        }
-        mapper = initMapperByMapperClass(mapperClass);
-        boolean isNew = StringUtils.isBlank(child.getPk());
-        if (isNew) {
-            child.setPk(UUID.randomUUID().toString());
-            child.setCreated(new Date());
-        }
-        child.setUpdated(new Date());
-        if (isNew) {
-            mapper.insert(child);
-        } else {
-            mapper.updateByPrimaryKeySelective(child);
-        }
-    }
-
-    /**
-     * 判断实体里是否还有可以写进主表的字段
-     * pk / created / updated 由框架维护, 关系字段不进主表, 都不算
-     *
-     * @param model 待保存的实体
-     * @return 有可更新字段返回 true
-     */
-    private boolean hasUpdatableColumn(Object model) {
-        for (Field field : ReflectUtil.getFieldList(model.getClass())) {
-            if (Modifier.isStatic(field.getModifiers()) || field.getAnnotation(RelationData.class) != null) {
-                continue;
-            }
-            String fieldName = field.getName();
-            if (ProjectConstant.PRIMARY_KEY_FIELD_NAME.equals(fieldName)
-                    || ProjectConstant.CREATED_FIELD_NAME.equals(fieldName)
-                    || ProjectConstant.UPDATED_FIELD_NAME.equals(fieldName)) {
-                continue;
-            }
-            if (ReflectUtil.getFieldValue(model, fieldName) != null) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /**
      * 真实删除单条数据
      *
@@ -589,7 +389,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int delAutomaticallyByPk(String pk) {
-        mapper = initMapperByMapperClass(modelAnnotation.baseDOMapperClass());
+        Mapper mapper = initMapperByMapperClass(modelAnnotation.baseDOMapperClass());
         if (modelClass.isAnnotationPresent(LogicDelete.class)) {
             BaseDOLogicDeletion example = new BaseDOLogicDeletion();
             example.setDeleted(true);
@@ -613,7 +413,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         if (annotation == null) {
             throw new RuntimeException("没有找到" + modelClass.getName() + "对应的DO");
         }
-        mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
+        Mapper mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
         Condition delCondition = new Condition(annotation.baseDOClass());
         Condition.Criteria delCriteria = delCondition.createCriteria();
         String rawCondition = normalizeRawCondition(conditionRaw);
@@ -695,52 +495,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     public T loadOneToOneRelation(T model, Field field, Condition condition) {
         RelationData fieldRelationDataAnnotation = field.getAnnotation(RelationData.class);
-        mapper = initMapperByMapperClass(fieldRelationDataAnnotation.baseDOMapperClass());
-        Object result;
-        if (StringUtils.isNotBlank(fieldRelationDataAnnotation.mainProperty())) {
-            String javaMainFieldName = fieldRelationDataAnnotation.mainProperty();
-            if (condition == null) {
-                condition = new Condition(fieldRelationDataAnnotation.baseDOClass());
-                condition.createCriteria();
-            }
-            if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-                condition.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
-            }
-            condition.and().andEqualTo(javaMainFieldName, model.getPk());
-            result = mapper.selectByCondition(condition);
-            if (((List) result).size() > 1) {
-                throw new TooManyResultsException("查询出的结果过多:表:" + fieldRelationDataAnnotation.baseDOClass() + ",字段:" + javaMainFieldName + ",值:" + model.getPk());
-            }
-            if (((List) result).size() > 0) {
-                ReflectUtil.setFieldValue(model, field.getName(), ((List) result).get(0));
-            } else {
-                ReflectUtil.setFieldValue(model, field.getName(), null);
-            }
-        } else if (StringUtils.isNotBlank(fieldRelationDataAnnotation.foreignProperty())) {
-            String javaMainFieldName = fieldRelationDataAnnotation.foreignProperty();
-            String pk = (String) ReflectUtil.getFieldValue(model, javaMainFieldName);
-            if (pk == null) {
-                pk = "";
-            }
-            if (condition == null) {
-                condition = new Condition(fieldRelationDataAnnotation.baseDOClass());
-                condition.createCriteria();
-            }
-            if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-                condition.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
-            }
-            condition.and().andEqualTo(ProjectConstant.PRIMARY_KEY_FIELD_NAME, pk);
-            result = mapper.selectByCondition(condition);
-            if (((List) result).size() > 0) {
-                if (((List) result).size() > 1) {
-                    throw new TooManyResultsException();
-                }
-                result = ((List) result).get(0);
-                result = ReflectUtil.cloneObj(result, field.getType());
-                ReflectUtil.setFieldValue(model, field.getName(), result);
-            }
-
-        }
+        relationLoader().loadOneToOne(List.of(model), field, fieldRelationDataAnnotation, condition);
         return model;
     }
 
@@ -786,19 +541,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     public T loadOneToManyRelation(T model, Field field, Condition condition) {
         RelationData fieldAnnotation = field.getAnnotation(RelationData.class);
-        mapper = initMapperByMapperClass(fieldAnnotation.baseDOMapperClass());
-        Class realSlaveDOClass = fieldAnnotation.baseDOClass();
-        String javaMainFieldName = fieldAnnotation.mainProperty();
-        if (condition == null) {
-            condition = new Condition(realSlaveDOClass);
-            condition.createCriteria();
-        }
-        condition.and().andEqualTo(javaMainFieldName, model.getPk());
-        if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-            condition.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
-        }
-        Object result = mapper.selectByCondition(condition);
-        ReflectUtil.setFieldValue(model, field.getName(), result);
+        relationLoader().loadOneToMany(List.of(model), field, fieldAnnotation, condition);
         return model;
     }
 
@@ -833,8 +576,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     /**
-     * 挂一个关系(定点操作).
+     * 把目标挂到关系上(定点操作).
      * 不需要回传整个关系列表, 只动指定的目标, 其他关系不受影响。
+     * <p>
+     * 事务边界留在这里, 编排在 {@link com.redmount.template.core.relation.RelationWriter} 里:
+     * 写路径拆出去之后, "一个请求一个事务"仍然只有这一处需要维护。
      *
      * @param pk       主实体主键
      * @param relation 关系字段名
@@ -844,38 +590,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int addRelation(String pk, String relation, Object payload) {
-        RelationEdge edge = requireWritableEdge(relation);
-        T main = requireMainByPk(pk);
-        switch (edge.getCardinality()) {
-            case ONE_TO_ONE_MAIN_HOLDS_KEY: {
-                BaseDO target = toDO(payload, edge.getTargetDOClass());
-                saveChildDO(target, edge.getTargetMapperClass());
-                ReflectUtil.setFieldValue(main, edge.getForeignProperty(), target.getPk());
-                main.setUpdated(new Date());
-                mapper = initMainMapper();
-                return mapper.updateByPrimaryKeySelective(main);
-            }
-            case ONE_TO_ONE_CHILD_HOLDS_KEY:
-            case ONE_TO_MANY: {
-                List<Object> items = toDOList(payload, edge.getTargetDOClass());
-                int count = 0;
-                for (Object item : items) {
-                    BaseDO child = (BaseDO) item;
-                    ReflectUtil.setFieldValue(child, edge.getMainProperty(), main.getPk());
-                    saveChildDO(child, edge.getTargetMapperClass());
-                    count++;
-                    if (edge.getCardinality() == RelationCardinality.ONE_TO_ONE_CHILD_HOLDS_KEY) {
-                        // 一对一只有一个目标, 多传的忽略
-                        break;
-                    }
-                }
-                return count;
-            }
-            case MANY_TO_MANY:
-                return attachManyToMany(main, edge, payload);
-            default:
-                return 0;
-        }
+        return relationWriter().addRelation(pk, relation, payload);
     }
 
     /**
@@ -889,33 +604,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int removeRelation(String pk, String relation, String targetPk) {
-        RelationEdge edge = requireWritableEdge(relation);
-        T main = requireMainByPk(pk);
-        switch (edge.getCardinality()) {
-            case ONE_TO_ONE_MAIN_HOLDS_KEY: {
-                Object currentTargetPk = ReflectUtil.getFieldValue(main, edge.getForeignProperty());
-                if (currentTargetPk == null || !currentTargetPk.toString().equals(targetPk)) {
-                    return 0;
-                }
-                ReflectUtil.setFieldValue(main, edge.getForeignProperty(), null);
-                main.setUpdated(new Date());
-                mapper = initMainMapper();
-                return mapper.updateByPrimaryKey(main);
-            }
-            case ONE_TO_ONE_CHILD_HOLDS_KEY:
-            case ONE_TO_MANY:
-                return detachOne(edge, main.getPk(), targetPk);
-            case MANY_TO_MANY: {
-                mapper = initMapperByMapperClass(edge.getRelationMapperClass());
-                Condition condition = new Condition(edge.getRelationDOClass());
-                condition.createCriteria()
-                        .andEqualTo(edge.getMainProperty(), main.getPk())
-                        .andEqualTo(edge.getForeignProperty(), targetPk);
-                return mapper.deleteByCondition(condition);
-            }
-            default:
-                return 0;
-        }
+        return relationWriter().removeRelation(pk, relation, targetPk);
     }
 
     /**
@@ -930,198 +619,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int updateRelationData(String pk, String relation, String targetPk, Object payload) {
-        RelationEdge edge = requireWritableEdge(relation);
-        if (edge.getCardinality() != RelationCardinality.MANY_TO_MANY) {
-            throw buildRelationNotWritableException(relation);
-        }
-        T main = requireMainByPk(pk);
-        mapper = initMapperByMapperClass(edge.getRelationMapperClass());
-        Condition condition = new Condition(edge.getRelationDOClass());
-        condition.createCriteria()
-                .andEqualTo(edge.getMainProperty(), main.getPk())
-                .andEqualTo(edge.getForeignProperty(), targetPk);
-        List existing = mapper.selectByCondition(condition);
-        if (existing == null || existing.isEmpty()) {
-            throw buildRelationNotWritableException(relation);
-        }
-        Object relationDO = existing.get(0);
-        BaseDO payloadDO = toDO(payload, edge.getRelationDOClass());
-        for (Field payloadField : ReflectUtil.getFieldList(payloadDO.getClass())) {
-            if (ProjectConstant.PRIMARY_KEY_FIELD_NAME.equals(payloadField.getName())
-                    || ProjectConstant.CREATED_FIELD_NAME.equals(payloadField.getName())
-                    || ProjectConstant.UPDATED_FIELD_NAME.equals(payloadField.getName())) {
-                continue;
-            }
-            Object value = ReflectUtil.getFieldValue(payloadDO, payloadField.getName());
-            if (value != null) {
-                ReflectUtil.setFieldValue(relationDO, payloadField.getName(), value);
-            }
-        }
-        ((BaseDO) relationDO).setUpdated(new Date());
-        return mapper.updateByPrimaryKeySelective(relationDO);
-    }
-
-    /**
-     * 把目标挂到中间表上(已存在则更新关系描述数据)
-     *
-     * @param main    主实体
-     * @param edge    关系边
-     * @param payload 目标对象
-     * @return 受影响的条数
-     */
-    private int attachManyToMany(T main, RelationEdge edge, Object payload) {
-        List<Object> items = toDOList(payload, edge.getTargetDOClass());
-        int count = 0;
-        for (Object item : items) {
-            BaseDO target = (BaseDO) item;
-            if (StringUtils.isBlank(target.getPk())) {
-                saveChildDO(target, edge.getTargetMapperClass());
-            }
-            if (StringUtils.isBlank(target.getPk())) {
-                continue;
-            }
-            Field relationDataField = ReflectUtil.getRelationDataField(target.getClass(), edge.getRelationDOClass());
-            Object relationData = relationDataField == null ? null : ReflectUtil.getFieldValue(target, relationDataField.getName());
-            mapper = initMapperByMapperClass(edge.getRelationMapperClass());
-            Condition condition = new Condition(edge.getRelationDOClass());
-            condition.createCriteria()
-                    .andEqualTo(edge.getMainProperty(), main.getPk())
-                    .andEqualTo(edge.getForeignProperty(), target.getPk());
-            List existing = mapper.selectByCondition(condition);
-            if (existing != null && !existing.isEmpty()) {
-                Object relationDO = existing.get(0);
-                if (relationData != null) {
-                    for (Field payloadField : ReflectUtil.getFieldList(relationData.getClass())) {
-                        if (ProjectConstant.PRIMARY_KEY_FIELD_NAME.equals(payloadField.getName())
-                                || ProjectConstant.CREATED_FIELD_NAME.equals(payloadField.getName())
-                                || ProjectConstant.UPDATED_FIELD_NAME.equals(payloadField.getName())) {
-                            continue;
-                        }
-                        Object value = ReflectUtil.getFieldValue(relationData, payloadField.getName());
-                        if (value != null) {
-                            ReflectUtil.setFieldValue(relationDO, payloadField.getName(), value);
-                        }
-                    }
-                    ((BaseDO) relationDO).setUpdated(new Date());
-                    mapper.updateByPrimaryKeySelective(relationDO);
-                }
-                count++;
-                continue;
-            }
-            Object relationDO;
-            try {
-                relationDO = edge.getRelationDOClass().getDeclaredConstructor().newInstance();
-            } catch (ReflectiveOperationException e) {
-                throw new ServiceException("创建关系对象失败: " + edge.getRelationDOClass().getSimpleName(), e);
-            }
-            ((BaseDO) relationDO).setPk(UUID.randomUUID().toString());
-            ReflectUtil.setFieldValue(relationDO, edge.getMainProperty(), main.getPk());
-            ReflectUtil.setFieldValue(relationDO, edge.getForeignProperty(), target.getPk());
-            if (relationData != null) {
-                for (Field payloadField : ReflectUtil.getFieldList(relationData.getClass())) {
-                    if (ProjectConstant.PRIMARY_KEY_FIELD_NAME.equals(payloadField.getName())) {
-                        continue;
-                    }
-                    Object value = ReflectUtil.getFieldValue(relationData, payloadField.getName());
-                    if (value != null) {
-                        ReflectUtil.setFieldValue(relationDO, payloadField.getName(), value);
-                    }
-                }
-            }
-            ((BaseDO) relationDO).setCreated(new Date());
-            ((BaseDO) relationDO).setUpdated(new Date());
-            mapper.insert(relationDO);
-            count++;
-        }
-        return count;
-    }
-
-    /**
-     * 摘掉某一个子对象上的外键(只断这一个, 不碰同主实体下的其他子对象)
-     */
-    private int detachOne(RelationEdge edge, String mainPk, String targetPk) {
-        mapper = initMapperByMapperClass(edge.getTargetMapperClass());
-        Object child = mapper.selectByPrimaryKey(targetPk);
-        if (child == null) {
-            return 0;
-        }
-        Object currentMainPk = ReflectUtil.getFieldValue(child, edge.getMainProperty());
-        if (currentMainPk == null || !currentMainPk.toString().equals(mainPk)) {
-            return 0;
-        }
-        ReflectUtil.setFieldValue(child, edge.getMainProperty(), null);
-        ((BaseDO) child).setUpdated(new Date());
-        return mapper.updateByPrimaryKey(child);
-    }
-
-    /**
-     * 按 pk 取主实体, 不存在时报业务异常
-     */
-    @SuppressWarnings("unchecked")
-    private T requireMainByPk(String pk) {
-        if (StringUtils.isBlank(pk)) {
-            throw buildRecordNotFoundException(pk);
-        }
-        mapper = initMainMapper();
-        Object row = mapper.selectByPrimaryKey(pk);
-        if (row == null) {
-            throw buildRecordNotFoundException(pk);
-        }
-        return (T) ReflectUtil.cloneObj(row, modelClass);
-    }
-
-    /**
-     * 取一条可写的关系边, 取不到说明字段名不对或这个关系不可写
-     */
-    private RelationEdge requireWritableEdge(String relation) {
-        RelationEdge edge = relationGraph.writableEdgeOf(modelClass, relation);
-        if (edge == null) {
-            throw buildRelationNotWritableException(relation);
-        }
-        return edge;
-    }
-
-    /**
-     * 把接口层的入参(对象或数组)转成 DO
-     */
-    private BaseDO toDO(Object payload, Class<?> doClass) {
-        if (payload instanceof Collection<?> collection) {
-            for (Object item : collection) {
-                return toDO(item, doClass);
-            }
-            return null;
-        }
-        if (payload instanceof BaseDO baseDO && doClass.isInstance(baseDO)) {
-            return baseDO;
-        }
-        if (payload == null) {
-            return null;
-        }
-        return (BaseDO) JSON.parseObject(JSON.toJSONString(payload), doClass);
-    }
-
-    /**
-     * 把接口层的入参(对象或数组)转成 DO 列表
-     */
-    private List<Object> toDOList(Object payload, Class<?> doClass) {
-        List<Object> result = new ArrayList<>();
-        if (payload == null) {
-            return result;
-        }
-        if (payload instanceof Collection<?> collection) {
-            for (Object item : collection) {
-                BaseDO child = toDO(item, doClass);
-                if (child != null) {
-                    result.add(child);
-                }
-            }
-            return result;
-        }
-        BaseDO single = toDO(payload, doClass);
-        if (single != null) {
-            result.add(single);
-        }
-        return result;
+        return relationWriter().updateRelationData(pk, relation, targetPk, payload);
     }
 
     /**
@@ -1133,8 +631,8 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T saveOneToOneRelation(T model, Field field) {
-        Object currentFieldValue = ReflectUtil.getFieldValue(model, field.getName());
-        saveOneToOneByEdge(model, relationGraph.edgeOf(modelClass, field.getName()), (BaseDO) currentFieldValue);
+        relationWriter().saveRelationByEdge(model, relationGraph.edgeOf(modelClass, field.getName()),
+                (BaseDO) ReflectUtil.getFieldValue(model, field.getName()));
         return model;
     }
 
@@ -1147,8 +645,8 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T saveOneToManyRelation(T model, Field field) {
-        List currentFieldValue = (List) ReflectUtil.getFieldValue(model, field.getName());
-        saveOneToManyByEdge(model, relationGraph.edgeOf(modelClass, field.getName()), currentFieldValue);
+        relationWriter().saveRelationByEdge(model, relationGraph.edgeOf(modelClass, field.getName()),
+                (List) ReflectUtil.getFieldValue(model, field.getName()));
         return model;
     }
 
@@ -1161,166 +659,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T saveManyToManyRelation(T model, Field field) {
-        List currentFieldValue = (List) ReflectUtil.getFieldValue(model, field.getName());
-        saveManyToManyByEdge(model, relationGraph.edgeOf(modelClass, field.getName()), currentFieldValue);
+        relationWriter().saveRelationByEdge(model, relationGraph.edgeOf(modelClass, field.getName()),
+                (List) ReflectUtil.getFieldValue(model, field.getName()));
         return model;
-    }
-
-    /**
-     * 保存多对多关系: 按目标 pk 做增量对比
-     * <p>
-     * 本次传入里没有的目标, 关系行会被删掉; 关系描述数据(course 之类)只在本次显式传了才覆盖.
-     * 目标对象没有 pk 时, 先把它本身存出来拿到 pk, 再建关系 —— 前端可以在树里直接新建目标.
-     *
-     * @param model 主实体
-     * @param edge  关系边
-     * @param items 本次传入的目标对象列表
-     */
-    private void saveManyToManyByEdge(T model, RelationEdge edge, List<Object> items) {
-        String javaMainFieldName = edge.getMainProperty();
-        String javaTargetFieldName = edge.getForeignProperty();
-        // 必须用局部变量: 循环里 saveChildDO 会重新给成员 mapper 赋值, 继续用成员变量会拿错 Mapper
-        Mapper relationMapper = initMapperByMapperClass(edge.getRelationMapperClass());
-        mapper = relationMapper;
-        Condition condition = new Condition(edge.getRelationDOClass());
-        condition.createCriteria().andEqualTo(javaMainFieldName, model.getPk());
-
-        // 先取出已有的关系记录, 之后按目标pk做增量对比.
-        // 老实现是整批删光再重建, 关系表上的描述字段(course 等)会随之变成 NULL, 这里必须保留.
-        Map<String, List<Object>> existingRelationsByTargetPk = new LinkedHashMap<>();
-        List<Object> existingRelations = relationMapper.selectByCondition(condition);
-        if (existingRelations != null) {
-            for (Object existingRelation : existingRelations) {
-                Object existingTargetPk = ReflectUtil.getFieldValue(existingRelation, javaTargetFieldName);
-                if (existingTargetPk != null) {
-                    existingRelationsByTargetPk.computeIfAbsent(existingTargetPk.toString(), k -> new ArrayList<>()).add(existingRelation);
-                }
-            }
-        }
-
-        Field relationDataField = null;
-        if (items != null && !items.isEmpty()) {
-            relationDataField = ReflectUtil.getRelationDataField(items.get(0).getClass(), edge.getRelationDOClass());
-        }
-        List<Object> safeItems = items == null ? new ArrayList<>() : items;
-        for (Object currentRelationListItem : safeItems) {
-            BaseDO target = (BaseDO) currentRelationListItem;
-            if (StringUtils.isBlank(target.getPk())) {
-                // 目标对象是本次新建的: 先存出 pk, 再建关系
-                saveChildDO(target, edge.getTargetMapperClass());
-            }
-            String currentTargetPk = target.getPk();
-            if (StringUtils.isBlank(currentTargetPk)) {
-                log.warn("多对多关系的目标对象保存后仍然没有 pk, 已跳过: {}.{}", modelClass.getSimpleName(), edge.getFieldName());
-                continue;
-            }
-            Object currentRelationDO = null;
-            if (relationDataField != null) {
-                currentRelationDO = ReflectUtil.getFieldValue(currentRelationListItem, relationDataField.getName());
-            }
-            List<Object> existingRelationList = existingRelationsByTargetPk.remove(currentTargetPk);
-            if (existingRelationList != null && !existingRelationList.isEmpty()) {
-                // 关系已存在: 保留原记录(含 pk 和描述字段), 只有本次显式传了关系数据时才覆盖.
-                Object existingRelation = existingRelationList.get(0);
-                if (currentRelationDO != null) {
-                    ((BaseDO) currentRelationDO).setPk(((BaseDO) existingRelation).getPk());
-                    ((BaseDO) currentRelationDO).setCreated(null);
-                    ((BaseDO) currentRelationDO).setUpdated(new Date());
-                    ReflectUtil.setFieldValue(currentRelationDO, javaMainFieldName, model.getPk());
-                    ReflectUtil.setFieldValue(currentRelationDO, javaTargetFieldName, currentTargetPk);
-                    relationMapper.updateByPrimaryKeySelective(currentRelationDO);
-                    ((BaseDO) currentRelationDO).setPk(null);
-                }
-                continue;
-            }
-            // 关系不存在: 新建
-            if (currentRelationDO == null) {
-                try {
-                    currentRelationDO = edge.getRelationDOClass().getDeclaredConstructor().newInstance();
-                } catch (ReflectiveOperationException e) {
-                    throw new ServiceException("创建关系对象失败: " + edge.getRelationDOClass().getSimpleName(), e);
-                }
-            }
-            ((BaseDO) currentRelationDO).setPk(UUID.randomUUID().toString());
-            ReflectUtil.setFieldValue(currentRelationDO, javaMainFieldName, model.getPk());
-            ReflectUtil.setFieldValue(currentRelationDO, javaTargetFieldName, currentTargetPk);
-            ((BaseDO) currentRelationDO).setCreated(new Date());
-            ((BaseDO) currentRelationDO).setUpdated(new Date());
-            relationMapper.insert(currentRelationDO);
-            ((BaseDO) currentRelationDO).setPk(null);
-        }
-
-        // 剩下的都是本次传入中已移除的目标(含同一目标的重复关系记录), 只删这些.
-        for (List<Object> obsoleteRelations : existingRelationsByTargetPk.values()) {
-            for (Object obsoleteRelation : obsoleteRelations) {
-                relationMapper.deleteByPrimaryKey(((BaseDO) obsoleteRelation).getPk());
-            }
-        }
-    }
-
-    /**
-     * 解除一层关系, 只断关系不删实体
-     * 一对多 / 一对一(外键在子表): 把子表上的外键清空
-     * 多对多: 删掉中间表里挂在本实体上的关系行
-     * 一对一(外键在本表): 主表更新时已经写成 NULL, 这里不用处理
-     *
-     * @param model      主实体
-     * @param field      关系字段
-     * @param annotation 关系字段上的注解
-     */
-    private void clearRelation(T model, Field field, RelationData annotation) {
-        if (annotation.isManyToMany()) {
-            mapper = initMapperByMapperClass(annotation.relationDOMapperClass());
-            Condition condition = new Condition(annotation.relationDOClass());
-            condition.createCriteria().andEqualTo(annotation.mainProperty(), model.getPk());
-            int deleted = mapper.deleteByCondition(condition);
-            log.debug("解除多对多关系: {}.{} pk={} 删除关系行 {} 条",
-                    modelClass.getSimpleName(), field.getName(), model.getPk(), deleted);
-            return;
-        }
-        if (StringUtils.isBlank(annotation.mainProperty())) {
-            // 一对一且外键在本表, 已随主表更新写成 NULL
-            return;
-        }
-        int detached = detachChildren(annotation.baseDOMapperClass(), annotation.baseDOClass(),
-                annotation.mainProperty(), model.getPk());
-        log.debug("解除子表外键: {}.{} pk={} 解除 {} 条",
-                modelClass.getSimpleName(), field.getName(), model.getPk(), detached);
-    }
-
-    /**
-     * 把子表里指向主实体的外键置为 NULL(只断关系, 不删行)
-     * tk.mybatis 的 selective 更新会跳过 null 列, 写不进 NULL;
-     * 所以先整行取出来, 只改外键列, 再按主键整行写回, 其他列不会被冲掉.
-     *
-     * @param mapperClass       子表的 Mapper 类型
-     * @param baseDOClass       子表的 DO 类型
-     * @param foreignKeyField   子表上指向主实体的字段
-     * @param mainPk            主实体主键
-     * @return 被摘掉外键的行数
-     */
-    private int detachChildren(Class<?> mapperClass, Class<?> baseDOClass, String foreignKeyField, Object mainPk) {
-        mapper = initMapperByMapperClass(mapperClass);
-        Condition condition = new Condition(baseDOClass);
-        condition.createCriteria().andEqualTo(foreignKeyField, mainPk);
-        List children = mapper.selectByCondition(condition);
-        int detached = 0;
-        if (children == null) {
-            return 0;
-        }
-        for (Object child : children) {
-            Object currentForeignKey = ReflectUtil.getFieldValue(child, foreignKeyField);
-            if (currentForeignKey == null || StringUtils.isBlank(currentForeignKey.toString())) {
-                continue;
-            }
-            ReflectUtil.setFieldValue(child, foreignKeyField, null);
-            if (child instanceof BaseDO) {
-                ((BaseDO) child).setUpdated(new Date());
-            }
-            mapper.updateByPrimaryKey(child);
-            detached++;
-        }
-        return detached;
     }
 
     /**
@@ -1335,42 +676,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     public T loadManyToManyRelation(T model, Field field, Condition condition) {
         RelationData fieldRelationDataAnnotation = field.getDeclaredAnnotation(RelationData.class);
-        mapper = initMapperByMapperClass(fieldRelationDataAnnotation.relationDOMapperClass());
-        String javaMainFieldName = fieldRelationDataAnnotation.mainProperty();
-        Object result = null;
-        Condition relationCondition = new Condition(fieldRelationDataAnnotation.relationDOClass());
-        relationCondition.createCriteria().andEqualTo(javaMainFieldName, model.getPk());
-        Object relationResults = mapper.selectByCondition(relationCondition);
-        if (((List) relationResults).size() > 0) {
-            List<String> targetPkList = new ArrayList<>();
-            String javaTargetFieldName = fieldRelationDataAnnotation.foreignProperty();
-            for (Object target : (List) relationResults) {
-                targetPkList.add(Objects.requireNonNull(ReflectUtil.getFieldValue(target, javaTargetFieldName)).toString());
-            }
-            if (condition == null) {
-                condition = new Condition(fieldRelationDataAnnotation.baseDOClass());
-                condition.createCriteria();
-            }
-            condition.and().andIn(ProjectConstant.PRIMARY_KEY_FIELD_NAME, targetPkList);
-            Class realSlaveDOClass = null;
-            try {
-                realSlaveDOClass = Class.forName(((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0].getTypeName());
-            } catch (ClassNotFoundException e) {
-                e.printStackTrace();
-            }
-            assert realSlaveDOClass != null;
-            if (realSlaveDOClass.isAnnotationPresent(LogicDelete.class)) {
-                condition.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
-            }
-            mapper = initMapperByMapperClass(fieldRelationDataAnnotation.baseDOMapperClass());
-
-            result = mapper.selectByCondition(condition);
-            Field relationDataField = ReflectUtil.getRelationDataField(realSlaveDOClass, fieldRelationDataAnnotation.relationDOClass());
-            if (relationDataField != null) {
-                result = fillRelationData(field, relationDataField, realSlaveDOClass, (List) relationResults, (List) result);
-            }
-        }
-        ReflectUtil.setFieldValue(model, field.getName(), result);
+        relationLoader().loadManyToMany(List.of(model), field, fieldRelationDataAnnotation, condition);
         return model;
     }
 
@@ -1394,7 +700,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Override
     public T save(T model) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         if (StringUtils.isBlank(model.getPk())) {
             model.setPk(UUID.randomUUID().toString());
             model.setCreated(new Date());
@@ -1408,7 +714,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Override
     public List<T> save(List<T> models) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         List<T> insertList = new ArrayList<>();
         List<T> updateList = new ArrayList<>();
         for (T item : models) {
@@ -1432,21 +738,21 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Override
     public boolean deleteById(String id) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         mapper.deleteByPrimaryKey(id);
         return true;
     }
 
     @Override
     public boolean deleteByIds(String ids) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         mapper.deleteByIds(ids);
         return true;
     }
 
     @Override
     public T update(T model) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         model.setUpdated(new Date());
         mapper.updateByPrimaryKeySelective(model);
         return model;
@@ -1454,13 +760,13 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Override
     public T findById(String id) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         return (T) mapper.selectByPrimaryKey(id);
     }
 
     @Override
     public T findBy(String fieldName, Object value) throws TooManyResultsException {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         try {
             T model = modelClass.newInstance();
             Field field = modelClass.getDeclaredField(fieldName);
@@ -1474,25 +780,25 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Override
     public List<T> findByIds(String ids) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         return mapper.selectByIds(ids);
     }
 
     @Override
     public List<T> findByCondition(Condition condition) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         return mapper.selectByCondition(condition);
     }
 
     @Override
     public List<T> findAll() {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         return mapper.selectAll();
     }
 
     @Override
     public int deleteByCondition(Condition condition) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         return mapper.deleteByCondition(condition);
     }
 
@@ -1525,7 +831,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public int getCountByCondition(Condition condition) {
-        mapper = initMainMapper();
+        Mapper mapper = initMainMapper();
         return mapper.selectCountByCondition(condition);
     }
 
@@ -1700,7 +1006,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         while (raw.endsWith(";")) {
             raw = raw.substring(0, raw.length() - 1).trim();
         }
-        return raw.isEmpty() ? null : raw;
+        if (raw.isEmpty()) {
+            return null;
+        }
+        // 保留原生片段的能力, 但先过一遍恶意字符串检查(堆叠语句/注释/union/延时函数等)
+        return SqlGuard.checkRawCondition(raw);
     }
 
     /**
@@ -1733,41 +1043,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     /**
-     * 构造"关系不可写"的业务异常(字段不存在 / 是关系描述数据 / 用法不对)
-     *
-     * @param relation 关系字段名
-     * @return 对应的业务异常
-     */
-    private ServiceException buildRelationNotWritableException(String relation) {
-        log.info("关系不可操作: {} relation={}", modelClass.getSimpleName(), relation);
-        SysServiceException exceptionDO = new SysServiceException();
-        exceptionDO.setCode(100015);
-        exceptionDO.setTitle("关系不可操作");
-        exceptionDO.setMessage(modelClass.getSimpleName() + " 上没有可写的关系字段: " + relation);
-        exceptionDO.setReason("只有声明了 @RelationData 的实体关系支持定点挂载/解除, 关系描述数据不能用这个接口");
-        exceptionDO.setSuggest("检查字段名拼写; 关系描述数据请随关系一起提交, 或用 PATCH /{pk}/{relation}/{targetPk} 更新");
-        return new ServiceException(exceptionDO);
-    }
-
-    /**
-     * 构造"要修改的记录不存在"的业务异常
-     * PUT 是全量修改, 传进来的 pk 必须是库里已有的; 更新影响 0 行时用它把问题显式报出去
-     *
-     * @param mainPk 传入的主键
-     * @return 对应的业务异常
-     */
-    private ServiceException buildRecordNotFoundException(String mainPk) {
-        log.info("写操作未命中记录: {} pk={}", modelClass.getSimpleName(), mainPk);
-        SysServiceException exceptionDO = new SysServiceException();
-        exceptionDO.setCode(100014);
-        exceptionDO.setTitle("要修改的记录不存在");
-        exceptionDO.setMessage(modelClass.getSimpleName() + " pk=" + mainPk);
-        exceptionDO.setReason("PUT/PATCH 都是在改已有记录, 传入的 pk 必须对应一条已存在的数据");
-        exceptionDO.setSuggest("确认 pk 是否正确; 需要新建请用 POST, 或使用不带 pk 的 PUT");
-        return new ServiceException(exceptionDO);
-    }
-
-    /**
      * 初始化本类的mapper对象
      */
     private Mapper initMainMapper() {
@@ -1785,31 +1060,32 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     /**
-     * 灌入关系描述数据
+     * 关系装载器: 关系读取逻辑独立成一类, 避免 CRUD 与关系图遍历继续堆在同一个类里
      *
-     * @param field             主实体中的关系数据属性
-     * @param relationDataField 子实体中存储关系描述数据的属性
-     * @param realSlaveDOClass  真实的关系实体类型(包含Map<String,Object>的真正的Model类
-     * @param relationResults   数据库中查询出来的关系表数据结果
-     * @param resultFromDB      数据库中查询出来的真正的子实体列表
-     * @return 已经灌完关系数据的实体
+     * @return 当前实体的关系装载器
      */
-    private Object fillRelationData(Field field, Field relationDataField, Class realSlaveDOClass, List relationResults, List resultFromDB) {
-        List<Object> resultListContainsRelation = new ArrayList<>();
-        RelationData fieldRelationDataAnnotation = field.getAnnotation(RelationData.class);
-        String javaTargetFieldName = fieldRelationDataAnnotation.foreignProperty();
+    private RelationLoader relationLoader() {
+        return new RelationLoader(modelClass, sqlSession);
+    }
 
-        for (Object relationResult : relationResults) {
-            for (Object sourceResult : resultFromDB) {
-                if (Objects.requireNonNull(ReflectUtil.getFieldValue(sourceResult, ProjectConstant.PRIMARY_KEY_FIELD_NAME)).equals(ReflectUtil.getFieldValue(relationResult, javaTargetFieldName))) {
-                    Object relationTarget = ReflectUtil.cloneObj(sourceResult, realSlaveDOClass);
-                    ReflectUtil.setFieldValue(relationResult, ProjectConstant.PRIMARY_KEY_FIELD_NAME, null);
-                    ReflectUtil.setFieldValue(relationTarget, relationDataField.getName(), relationResult);
-                    resultListContainsRelation.add(relationTarget);
-                }
-            }
-        }
-        return resultListContainsRelation;
+    /**
+     * 关系写路径的底层工具箱: mapper 解析 / pk 生成 / 时间戳打点 / 载荷转换 / 摘外键
+     *
+     * @return 当前实体的写路径工具箱
+     */
+    private RelationWriteSupport relationWriteSupport() {
+        return new RelationWriteSupport(modelClass, modelBaseDOClass, modelAnnotation.baseDOMapperClass(), sqlSession);
+    }
+
+    /**
+     * 关系写路径的编排器: 保存 / 挂载 / 解除 / 更新关系描述数据.
+     * <p>
+     * 只负责"关系怎么编排", 事务与主表写仍然在本类, 详见 {@link RelationWriter} 的类注释。
+     *
+     * @return 当前实体的关系写路径编排器
+     */
+    private RelationWriter<T> relationWriter() {
+        return new RelationWriter<>(modelClass, relationGraph, modelServiceRegistry, relationWriteSupport());
     }
 
     /**

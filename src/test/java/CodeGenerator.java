@@ -18,7 +18,7 @@ import static com.redmount.template.core.ProjectConstant.*;
  */
 public class CodeGenerator {
     //JDBC配置，请修改为你项目的实际配置
-    private static final String JDBC_URL = "jdbc:mysql://192.144.231.168:3306/ssm?serverTimezone=GMT%2B8";
+    private static final String JDBC_URL = "jdbc:mysql://127.0.0.1:3306/ssm?serverTimezone=GMT%2B8";
     private static final String JDBC_USERNAME = "ssm";
     private static final String JDBC_PASSWORD = "2wsx@WSX";
     private static final String JDBC_DIVER_CLASS_NAME = "com.mysql.cj.jdbc.Driver";
@@ -40,14 +40,11 @@ public class CodeGenerator {
 
     public static void main(String[] args) {
         List<String> tableNames = new ArrayList<>();
-        tableNames.add("r_test_teacher_t_test_clazz");
-        tableNames.add("sys_service_exception");
-        tableNames.add("sys_file");
-        tableNames.add("test_clazz");
-        tableNames.add("test_clazz_info");
-        tableNames.add("test_student");
-        tableNames.add("test_teacher");
-        /// tableNames.add("sys_service_exception");
+        // 本次新增的考试成绩域表（多层嵌套模型：class -> exam -> record -> item）
+        tableNames.add("test_exam");
+        tableNames.add("test_exam_record");
+        tableNames.add("test_exam_item");
+        tableNames.add("r_test_exam_t_test_teacher");
         for (String tableName : tableNames) {
             // 这个的实体已经被定义在项目内部,不允许生成,否则会由于类名相同而无法启动.
             if (Arrays.stream(SYSTEM_TABLE_NAMES).anyMatch(name -> name.equalsIgnoreCase(tableName))) {

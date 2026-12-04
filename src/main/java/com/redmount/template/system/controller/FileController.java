@@ -28,7 +28,7 @@ public class FileController {
     static char FILE_SEPARATOR_CHAR = File.separatorChar;
     @Autowired
     SysFileBaseService service;
-    @Value("${upload-file-path}")
+    @Value("${upload-file-path:./upload}")
     private String uploadFilePath;
 
     @PostMapping
@@ -39,8 +39,12 @@ public class FileController {
         for (MultipartFile file : files) {
             // 原始文件名
             String originalFileName = file.getOriginalFilename();
-            // 原始扩展名
-            String suffix = originalFileName.substring(originalFileName.lastIndexOf("."));
+            if (originalFileName == null || originalFileName.isBlank()) {
+                originalFileName = "unnamed";
+            }
+            // 原始扩展名: 没有扩展名时 lastIndexOf 返回 -1, 直接 substring 会抛 StringIndexOutOfBounds
+            int dotIndex = originalFileName.lastIndexOf(".");
+            String suffix = dotIndex < 0 ? "" : originalFileName.substring(dotIndex);
             // 保存的文件名
             String savedFileName = UUID.randomUUID() + suffix;
             // 保存的文件路径

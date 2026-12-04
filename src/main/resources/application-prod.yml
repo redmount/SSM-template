@@ -1,8 +1,24 @@
-# 开发环境配置
+# 生产环境配置
 # 数据源配置，请修改为你项目的实际配置
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/test
-    username: root
-    password: root
+    url: ${DB_URL:jdbc:mysql://localhost:3306/test}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:root}
     driver-class-name: com.mysql.cj.jdbc.Driver
+
+# 文件与对象存储: 缺省值保证漏配时也能启动, 需要真正上传时再覆盖
+upload-file-path: ${UPLOAD_FILE_PATH:./upload}
+ali-oss-access-key: ${ALI_OSS_ACCESS_KEY:}
+ali-oss-bucket-address: ${ALI_OSS_BUCKET_ADDRESS:}
+
+# 生产环境关闭接口文档与结构调整信息
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+logging:
+  level:
+    com.redmount: info

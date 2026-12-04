@@ -9,3 +9,8 @@ spring:
 upload-file-path: d:\
 ali-oss-access-key:
 ali-oss-bucket-address:
+
+# 开发环境保留 SQL 与请求日志, 方便排查; prod / test 不打开
+logging:
+  level:
+    com.redmount: debug

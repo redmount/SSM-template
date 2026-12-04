@@ -1,8 +1,18 @@
-# 开发环境配置
+# 测试环境配置
 # 数据源配置，请修改为你项目的实际配置
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/test
-    username: root
-    password: root
+    url: ${DB_URL:jdbc:mysql://localhost:3306/test}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:root}
     driver-class-name: com.mysql.cj.jdbc.Driver
+
+upload-file-path: ${UPLOAD_FILE_PATH:./upload}
+ali-oss-access-key: ${ALI_OSS_ACCESS_KEY:}
+ali-oss-bucket-address: ${ALI_OSS_BUCKET_ADDRESS:}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

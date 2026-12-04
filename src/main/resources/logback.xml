@@ -4,9 +4,10 @@
 
     <contextName>logback</contextName>
 
-    <!--输出sql语句-->
-    <logger name="com.redmount" level="debug"/>
-    <property name="path" value="D:/log"/>
+    <!-- 输出sql语句: 默认 info, 需要看 SQL 时在对应 profile 里配 logging.level.com.redmount=debug
+         之前这里硬编码 debug, 导致 prod 也会把全部 SQL 与参数打进日志(性能与敏感信息双输) -->
+    <logger name="com.redmount" level="info"/>
+    <property name="path" value="${LOG_PATH:-D:/log}"/>
     <property name="maxHistory" value="30"/>
     <property name="maxFileSize" value="50MB"/>
 
@@ -93,12 +94,50 @@
         </filter>
     </appender>
 
-    <root level="info">
+    <!-- 日志落到磁盘/控制台是阻塞 IO, 高并发下会把请求线程串行化;
+         统一走 AsyncAppender, 让业务线程只做入队, 由单独线程刷盘.
+         discardingThreshold=0 保证 WARN/ERROR 不会被丢弃 -->
+    <appender name="async_console" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <includeCallerData>true</includeCallerData>
         <appender-ref ref="console"/>
+    </appender>
+
+    <appender name="async_debug_file" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <includeCallerData>true</includeCallerData>
         <appender-ref ref="debug_file"/>
+    </appender>
+
+    <appender name="async_info_file" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <includeCallerData>true</includeCallerData>
         <appender-ref ref="info_file"/>
+    </appender>
+
+    <appender name="async_warn_file" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <includeCallerData>true</includeCallerData>
         <appender-ref ref="warn_file"/>
+    </appender>
+
+    <appender name="async_error_file" class="ch.qos.logback.classic.AsyncAppender">
+        <queueSize>8192</queueSize>
+        <discardingThreshold>0</discardingThreshold>
+        <includeCallerData>true</includeCallerData>
         <appender-ref ref="error_file"/>
+    </appender>
+
+    <root level="info">
+        <appender-ref ref="async_console"/>
+        <appender-ref ref="async_debug_file"/>
+        <appender-ref ref="async_info_file"/>
+        <appender-ref ref="async_warn_file"/>
+        <appender-ref ref="async_error_file"/>
     </root>
 
 </configuration>

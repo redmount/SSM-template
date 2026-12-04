@@ -82,11 +82,10 @@ public class WebMvcConfigurer implements org.springframework.web.servlet.config.
      */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        if ("dev".equals(env)) {
-            // dev模式下,绕过token验证
-            registry.addInterceptor(authenticationInterceptor())
-                    .addPathPatterns("/**");    // 拦截所有请求，通过判断是否有 @LoginRequired 注解 决定是否需要登录
-        }
+        // 所有环境都必须注册鉴权拦截器: 之前只在 dev 注册, 等于生产环境完全没有 token 校验.
+        // 拦截器内部按方法上的 @Token 注解决定是否校验, 没有标注的方法保持开放.
+        registry.addInterceptor(authenticationInterceptor())
+                .addPathPatterns("/**");
     }
 
     @Bean
