@@ -16,6 +16,16 @@ public final class ProjectConstant {
     public static final String PRIMARY_KEY_FIELD_NAME = "pk";
 
     /**
+     * 创建时间字段
+     */
+    public static final String CREATED_FIELD_NAME = "created";
+
+    /**
+     * 更新时间字段
+     */
+    public static final String UPDATED_FIELD_NAME = "updated";
+
+    /**
      * 项目名称,会作为JWT token的签发者
      */
     public static final String PROJECT_NAME = "SSM-Template";

@@ -57,6 +57,38 @@ public interface ModelService<T> {
     T saveAutomatically(T model, boolean forceSaveNull);
 
     /**
+     * 挂一个关系(定点操作)
+     * 只动指定的目标, 不影响同一个关系字段下的其他目标。
+     *
+     * @param pk       主实体主键
+     * @param relation 关系字段名
+     * @param payload  目标对象(单个对象或数组)
+     * @return 受影响的条数
+     */
+    int addRelation(String pk, String relation, Object payload);
+
+    /**
+     * 解除一个关系(定点操作), 目标实体本身不删
+     *
+     * @param pk       主实体主键
+     * @param relation 关系字段名
+     * @param targetPk 目标实体主键
+     * @return 受影响的条数
+     */
+    int removeRelation(String pk, String relation, String targetPk);
+
+    /**
+     * 更新关系上的描述数据, 只对多对多有效
+     *
+     * @param pk       主实体主键
+     * @param relation 关系字段名
+     * @param targetPk 目标实体主键
+     * @param payload  关系描述数据
+     * @return 受影响的条数
+     */
+    int updateRelationData(String pk, String relation, String targetPk, Object payload);
+
+    /**
      * 真实删除单条数据
      *
      * @param pk PK

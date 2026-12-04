@@ -1,11 +1,16 @@
 package com.redmount.template.core;
 
 import com.github.pagehelper.PageInfo;
+import com.redmount.template.configurer.PresentFieldCapturingFilter;
 import com.redmount.template.core.exception.ServiceException;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.SortedMap;
 
 public abstract class AbstractController<T extends BaseDO> implements Controller<T> {
@@ -28,6 +33,7 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @Override
     public Result<T> saveAutomatic(@RequestBody T model) {
         initService();
+        markPresentFields(model);
         return ResultGenerator.genSuccessResult((T) service.saveAutomatically(model, true));
     }
 
@@ -116,6 +122,7 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @Override
     public Result<T> addAutomatic(@RequestBody T model) {
         initService();
+        markPresentFields(model);
         model.setPk(null);
         return ResultGenerator.genSuccessResult((T) service.saveAutomatically(model, false));
     }
@@ -130,6 +137,7 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @Override
     public Result<T> modifyAutomatic(@PathVariable("pk") String pk, @RequestBody T model) {
         initService();
+        markPresentFields(model);
         model.setPk(pk);
         return ResultGenerator.genSuccessResult((T) service.saveAutomatically(model, false));
     }
@@ -142,9 +150,83 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
         return ResultGenerator.genSuccessResult(service.getCountByCondition(condition, conditionRaw));
     }
 
+    /**
+     * 挂一个关系(定点操作)
+     * 不需要回传整个关系列表, 只动传入的这一(批)目标
+     *
+     * @param pk       主实体pk
+     * @param relation 关系字段名
+     * @param payload  目标对象或数组
+     * @return 受影响的条数
+     */
+    @PostMapping("/{pk}/{relation}")
+    public Result<Integer> addRelation(@PathVariable String pk,
+                                       @PathVariable String relation,
+                                       @RequestBody(required = false) Object payload) {
+        initService();
+        return ResultGenerator.genSuccessResult(service.addRelation(pk, relation, payload));
+    }
+
+    /**
+     * 解除一个关系(定点操作), 目标实体本身不删
+     *
+     * @param pk       主实体pk
+     * @param relation 关系字段名
+     * @param targetPk 目标实体pk
+     * @return 受影响的条数
+     */
+    @DeleteMapping("/{pk}/{relation}/{targetPk}")
+    public Result<Integer> removeRelation(@PathVariable String pk,
+                                          @PathVariable String relation,
+                                          @PathVariable String targetPk) {
+        initService();
+        return ResultGenerator.genSuccessResult(service.removeRelation(pk, relation, targetPk));
+    }
+
+    /**
+     * 更新关系上的描述数据(如班级-教师关系上的课程), 只对多对多有效
+     *
+     * @param pk       主实体pk
+     * @param relation 关系字段名
+     * @param targetPk 目标实体pk
+     * @param payload  关系描述数据
+     * @return 受影响的条数
+     */
+    @PatchMapping("/{pk}/{relation}/{targetPk}")
+    public Result<Integer> updateRelationData(@PathVariable String pk,
+                                              @PathVariable String relation,
+                                              @PathVariable String targetPk,
+                                              @RequestBody Object payload) {
+        initService();
+        return ResultGenerator.genSuccessResult(service.updateRelationData(pk, relation, targetPk, payload));
+    }
+
     private void initService() {
         if (service == null) {
             init();
+        }
+    }
+
+    /**
+     * 把"本次请求的 JSON 里出现过的字段"标到实体上.
+     * <p>
+     * 有了这份信息, 保存逻辑才能区分"字段没传"和"显式传了 null",
+     * 从而保证 PUT 里漏传一个关系字段不会把关系清空。
+     *
+     * @param model 本次请求反序列化出来的实体
+     */
+    @SuppressWarnings("unchecked")
+    private void markPresentFields(T model) {
+        if (model == null) {
+            return;
+        }
+        RequestAttributes attributes = RequestContextHolder.getRequestAttributes();
+        if (attributes == null) {
+            return;
+        }
+        Object present = attributes.getAttribute(PresentFieldCapturingFilter.PRESENT_FIELDS_ATTRIBUTE, RequestAttributes.SCOPE_REQUEST);
+        if (present instanceof Set<?> names) {
+            model.setPresentFields(new LinkedHashSet<>((Set<String>) names));
         }
     }
 
