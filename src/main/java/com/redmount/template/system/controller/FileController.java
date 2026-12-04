@@ -87,12 +87,13 @@ public class FileController {
              BufferedInputStream bufferedInputStream = new BufferedInputStream(fileInputStream);
              BufferedOutputStream bufferedOutputStream = new BufferedOutputStream(response.getOutputStream())) {
             byte[] buffer_ = new byte[1024];
-            int n = bufferedInputStream.read(buffer_);
-            while (n != -1) {
-                bufferedOutputStream.write(buffer_);
-                n = bufferedInputStream.read(buffer_);
+            int n;
+            // 必须只写出本次实际读到的字节数, 否则会把整个数组(含上一轮的残留和末尾补零)写出去
+            while ((n = bufferedInputStream.read(buffer_)) != -1) {
+                bufferedOutputStream.write(buffer_, 0, n);
             }
         } catch (Exception e) {
+            System.out.println("文件下载失败: " + e.getMessage());
         }
     }
 }
