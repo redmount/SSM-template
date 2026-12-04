@@ -18,7 +18,9 @@ public class ReflectUtil {
         for (Field field : fields) {
             annotation = field.getAnnotation(RelationData.class);
             if (annotation != null) {
-                if (annotation.isRelation() && annotation.relationDOClass().equals(baseDOClass)) {
+                // 关系数据字段的DO类型既可能写在 relationDOClass 上, 也可能只写在 baseDOClass 上(模型里的 courseData/courseCount 就是后者)
+                if (annotation.isRelation()
+                        && (annotation.relationDOClass().equals(baseDOClass) || annotation.baseDOClass().equals(baseDOClass))) {
                     return field;
                 }
             }

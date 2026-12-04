@@ -529,12 +529,16 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         mapper.updateByConditionSelective(childDOWithoutMainPk, condition);
         assert currentFieldValue != null;
         for (Object currentItem : currentFieldValue) {
-            if (!StringUtils.isBlank(((BaseDO) currentItem).getPk())) {
-                ReflectUtil.setFieldValue(currentItem, javaMainFieldName, model.getPk());
-                ((BaseDO) currentItem).setUpdated(new Date());
-                mapper.updateByPrimaryKeySelective(currentItem);
+            BaseDO childDO = (BaseDO) currentItem;
+            ReflectUtil.setFieldValue(currentItem, javaMainFieldName, model.getPk());
+            childDO.setUpdated(new Date());
+            if (StringUtils.isBlank(childDO.getPk())) {
+                // 新子对象没有pk时直接补一个, 不再跳过, 否则前端必须先把子实体单独建好才能挂上关系
+                childDO.setPk(UUID.randomUUID().toString());
+                childDO.setCreated(new Date());
+                mapper.insertSelective(currentItem);
             } else {
-                System.out.println("子表没有pk");
+                mapper.updateByPrimaryKeySelective(currentItem);
             }
         }
         return model;
@@ -554,9 +558,22 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         mapper = initMapperByMapperClass(currentFieldRelationDataAnnotation.relationDOMapperClass());
         javaMainFieldName = currentFieldRelationDataAnnotation.mainProperty();
         javaTargetFieldName = currentFieldRelationDataAnnotation.foreignProperty();
-        Condition condition = new Condition(field.getAnnotation(RelationData.class).relationDOClass());
+        Condition condition = new Condition(currentFieldRelationDataAnnotation.relationDOClass());
         condition.createCriteria().andEqualTo(javaMainFieldName, model.getPk());
-        mapper.deleteByCondition(condition);
+
+        // 先取出已有的关系记录, 之后按目标pk做增量对比.
+        // 老实现是整批删光再重建, 关系表上的描述字段(course 等)会随之变成 NULL, 这里必须保留.
+        Map<String, List<Object>> existingRelationsByTargetPk = new LinkedHashMap<>();
+        List<Object> existingRelations = mapper.selectByCondition(condition);
+        if (existingRelations != null) {
+            for (Object existingRelation : existingRelations) {
+                Object existingTargetPk = ReflectUtil.getFieldValue(existingRelation, javaTargetFieldName);
+                if (existingTargetPk != null) {
+                    existingRelationsByTargetPk.computeIfAbsent(existingTargetPk.toString(), k -> new ArrayList<>()).add(existingRelation);
+                }
+            }
+        }
+
         Field relationDataField = null;
         try {
             relationDataField = ReflectUtil.getRelationDataField(Class.forName(((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0].getTypeName()), currentFieldRelationDataAnnotation.relationDOClass());
@@ -564,12 +581,34 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             e.printStackTrace();
         }
         List currentFieldValue = (List) ReflectUtil.getFieldValue(model, field.getName());
-        Object currentRelationDO = new BaseDO();
         assert currentFieldValue != null;
         for (Object currentRelationListItem : currentFieldValue) {
+            String currentTargetPk = ((BaseDO) currentRelationListItem).getPk();
+            if (StringUtils.isBlank(currentTargetPk)) {
+                System.out.println("多对多关系的目标对象没有pk");
+                continue;
+            }
+            Object currentRelationDO = null;
             if (relationDataField != null) {
                 currentRelationDO = ReflectUtil.getFieldValue(currentRelationListItem, relationDataField.getName());
-            } else {
+            }
+            List<Object> existingRelationList = existingRelationsByTargetPk.remove(currentTargetPk);
+            if (existingRelationList != null && !existingRelationList.isEmpty()) {
+                // 关系已存在: 保留原记录(含 pk 和描述字段), 只有本次显式传了关系数据时才覆盖.
+                Object existingRelation = existingRelationList.get(0);
+                if (currentRelationDO != null) {
+                    ((BaseDO) currentRelationDO).setPk(((BaseDO) existingRelation).getPk());
+                    ((BaseDO) currentRelationDO).setCreated(null);
+                    ((BaseDO) currentRelationDO).setUpdated(new Date());
+                    ReflectUtil.setFieldValue(currentRelationDO, javaMainFieldName, model.getPk());
+                    ReflectUtil.setFieldValue(currentRelationDO, javaTargetFieldName, currentTargetPk);
+                    mapper.updateByPrimaryKeySelective(currentRelationDO);
+                    ((BaseDO) currentRelationDO).setPk(null);
+                }
+                continue;
+            }
+            // 关系不存在: 新建
+            if (currentRelationDO == null) {
                 try {
                     currentRelationDO = currentFieldRelationDataAnnotation.relationDOClass().newInstance();
                 } catch (InstantiationException | IllegalAccessException e) {
@@ -579,11 +618,18 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             assert currentRelationDO != null;
             ((BaseDO) currentRelationDO).setPk(UUID.randomUUID().toString());
             ReflectUtil.setFieldValue(currentRelationDO, javaMainFieldName, model.getPk());
-            ReflectUtil.setFieldValue(currentRelationDO, javaTargetFieldName, ((BaseDO) currentRelationListItem).getPk());
+            ReflectUtil.setFieldValue(currentRelationDO, javaTargetFieldName, currentTargetPk);
             ((BaseDO) currentRelationDO).setCreated(new Date());
             ((BaseDO) currentRelationDO).setUpdated(new Date());
             mapper.insert(currentRelationDO);
             ((BaseDO) currentRelationDO).setPk(null);
+        }
+
+        // 剩下的都是本次传入中已移除的目标(含同一目标的重复关系记录), 只删这些.
+        for (List<Object> obsoleteRelations : existingRelationsByTargetPk.values()) {
+            for (Object obsoleteRelation : obsoleteRelations) {
+                mapper.deleteByPrimaryKey(((BaseDO) obsoleteRelation).getPk());
+            }
         }
         return model;
     }
