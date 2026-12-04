@@ -183,6 +183,15 @@ Path:   /class?page=1&size=10&keywords=班&condition=nickName like '%一班%'&re
 其中,project并不是class的属性,此属性将不会返回,也不会抛出异常.
 ```
 ```
+relations 支持点路径表示多级关系,表示"取到上一层之后再往下取".
+例: /class/c2?relations=adviser.classes 只返回班级自己的属性 + 班主任 + 班主任带的班级
+并列路径用逗号分隔: /class?relations=students,adviser.classes
+同一前缀只查一次: adviser.classes,adviser.students 里的 adviser 只查一遍.
+只有"本身就是 Model"的关系才能继续往下走: 子对象若还是裸 DO(没被开发者扩展成 Model),该分支就停在这一层,不会自动物化.
+	需要继续往下取时,把字段声明成 Model 类型(如 List<TeacherModel> / TeacherModel),并用子类去扩展它.
+注意: 多级展开是逐层查库(存在 N+1),列表查询时层级和条数都不要开太大.
+```
+```
 可以指定condition参数,此参数本质上是SQL语句的where子句,但使用的并不是字段名,而是Java实体中的属性(字段)名.
 例: /class?condition=nickName like '%一年%'
 限制: 
@@ -203,9 +212,9 @@ Path:   /class?page=1&size=10&keywords=班&condition=nickName like '%一班%'&re
 与查询列表类似,区别仅在于没有page和size参数.返回的实体为单条实体.
 ## 4.3. 保存/修改实体
 1. 强制创建实体
-使用POST方式会强制新建一个实体.
-新建实体的值完全传入的Body.
-也就是如果传入的值中包含null,则也会将数据库中的对应字段强制更改为null.
+使用POST方式会强制新建一个实体(pk由服务端生成,body里的pk会被忽略).
+新建实体的值等于传入的Body,没传或传null的字段走库的默认值。
+关系字段可以直接嵌套,子对象没有pk会先被建出来(详见本节第4条)。
 ```
 Method: POST
 Path:   /class
@@ -216,8 +225,17 @@ Body:   {}
 使用PUT方式会新建或更新一个实体
 具体是新建还是更新,取决于实体中是否含有pk.
 如果pk属性有值,那么则按照pk值对应的记录进行更新,如果没有,则新建.
-新建或更新后的实体的值等于传入的Body.
-也就是如果传入的值中包含null,则也会将数据库中的对应字段强制更改为null.
+
+**PUT 是全量修改:标量字段按 Body 写,没传的字段会被写成 NULL。**
+只有一类例外:一对一关系落在外键列上的那个字段(如 `adviser` → `adviser_pk`),关系字段没出现在 Body 里时这一列保持原值。
+否则前端只想改个班级名字,就会顺手把班主任清掉。
+
+关系字段（adviser / students / teachers 等）传null时按"解除关系"处理:一对一把主表外键写成NULL,
+一对多把子表外键写成NULL(子实体保留,想删子实体请调子实体自己的DELETE),
+多对多删掉中间表里挂在本实体上的关系行(目标实体保留).
+关系字段压根不传,则整块关系不动。
+如果pk有值但库里没有这条记录, PUT不会静默成功, 而是抛业务异常 `100014 要修改的记录不存在`
+(HTTP 状态沿用框架统一的业务异常口径, 具体错误在返回体的 exception 里).
 ```
 Method: PUT
 Path:   /class
@@ -226,12 +244,49 @@ Body:   {}
 
 3. 部分更新实体
 使用PATCH方式会按照给定的值(不含null)更新一个实体
-值为null的属性(无论是基础属性还是对象/列表属性)都会被忽略,保持数据库的原值.
+值为null的属性(无论是基础属性还是对象/列表属性)都会被忽略,保持数据库的原值。
+所以PATCH没有"清空"能力:要清空基础字段或一对一关系请用PUT,
+要清空一对多/多对多关系请传空数组[]。
+pk不存在时抛 `100014`,不会静默返回成功。
 ```
 Method: PATCH
 Path:   /class/{pk}
 Body:   {}
 ```
+
+4. 关系可以多层嵌套一次写完
+Body 里可以直接把整棵树交给框架:子对象没有pk就先建出来拿到pk,有pk就按pk更新;
+子对象本身也是Model(有独立Service)时,继续交给它的Service往下钻,最多4层。
+多对多关系里的目标对象没有pk时也会先建出来,再写中间表,所以前端可以在树里直接新建老师。
+```
+Method: POST
+Path:   /class
+Body:   {
+          "name": "三年一班",
+          "adviser": { "name": "王老师" },
+          "students": [ { "name": "张三" }, { "name": "李四" } ],
+          "teachers": [ { "name": "李老师", "courseData": { "name": "数学", "count": 6 } } ]
+        }
+```
+整个请求在一个事务里,任一步失败全部回滚,不会留下半成品数据。
+
+5. 只动一条关系(不用回传整个列表)
+```
+# 挂一个学生/老师到班级(目标可以是对象或数组, 没有pk就先建)
+Method: POST
+Path:   /class/{pk}/students
+Body:   { "name": "王五" }
+
+# 解除关系(实体本身不删)
+Method: DELETE
+Path:   /class/{pk}/students/{studentPk}
+
+# 只改关系上的描述数据(如班级-教师的课程名/课时), 仅多对多有效
+Method: PATCH
+Path:   /class/{pk}/teachers/{teacherPk}
+Body:   { "name": "物理", "count": 4 }
+```
+关系名必须是Model上声明了 `@RelationData` 的字段,否则抛业务异常 `100015 关系不可操作`。
 ## 4.4. 删除实体
 1. 按pk删除
 ```
@@ -482,8 +537,8 @@ public class ClazzServiceImpl extends AbstractModelService<ClazzModel> implement
 |取实体列表|GET|/model|relations (关系)<br/>condition (条件,仅对主表生效,where子句,小驼峰命名)<br/>keywords (关键字,多字段模糊匹配)<br/>page (取第几页)<br/>size (每页多少条)<br/>orderBy (orderBy子句,小驼峰命名,缺省值为"update desc")<br/>|取实体列表|带分页信息的列表|
 |按pk取单个实体|GET|/model/{pk}|relations|取单个实体|带关系的单个实体|
 |强制增加实体|POST|/model|{}|强制新建实体|写入后的实体|
-|增量修改实体|PATCH|/model/{pk}|{}|将传入的实体中,非null的字段更新到指定pk的实体中|更新后的结果|
-|新增或修改实体|PUT|/model|{}|如果传入的实体中有pk,则按照此pk进行更新(null值也会更新到数据库中)<br/>如果传入的实体中没有pk,则在库中新建实体|新增或修改后的实体|
+|增量修改实体|PATCH|/model/{pk}|{}|将传入的实体中,非null的字段更新到指定pk的实体中(null一律忽略,保持原值)|更新后的结果|
+|新增或修改实体|PUT|/model|{}|如果传入的实体中有pk,则按照此pk进行更新(null值也会更新到数据库中,关系字段传null表示解除关系;pk在库中不存在时抛业务异常100014)<br/>如果传入的实体中没有pk,则在库中新建实体|新增或修改后的实体|
 |按pk删除单个实体|DELETE|/model/{pk}||如果是逻辑删除表,则按pk进行逻辑删除<br/>如果不是逻辑删除表,则按pk物理删除该条记录|删除的条数|
 |按条件删除|DELETE|/model|condition (条件,仅对主表生效,where子句,小驼峰命名)|如果是逻辑删除表,则按条件进行逻辑删除<br/>如果不是逻辑删除表,则按条件物理删除该条记录|
 |取完整逻辑结构|GET|/model/schema|||带注释的完整实体结构|
@@ -726,7 +781,9 @@ BODY:   {}
 }
 ```
 ## 7.6. 强制创建/修改班级
-班级本身的null值也进行保存,不包含关系,但如果关系数据记录在班级表中,则也进行null的保存,会丢失关系,即保存实体的即为最终结果
+全量修改:标量字段按Body写库,没传的标量写成NULL;显式传null的字段同样写成NULL。
+一对一关系的外键列(adviser)在关系字段没出现时保持原值,其余全按Body覆盖。
+关系字段传null只解除关系(实体不删),不传则关系不动。
 请求
 ```
 Method: PUT
@@ -744,7 +801,8 @@ BODY:   {}
 }
 ```
 ## 7.7. 局部修改班级
-null值不保存,无论是关系数据还是班级本身的属性,适用于对数据的修改.
+null值不保存,无论是关系数据还是班级本身的属性,适用于对数据的修改。
+注意:列表是"全集"语义,传了students就表示"这个班的学生只有这些",没列出但原先属于该班的学生会被摘掉(clazz_pk置NULL,实体保留)。
 请求
 ```
 Method: Patch
