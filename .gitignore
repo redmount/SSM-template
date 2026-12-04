@@ -1,6 +1,9 @@
 /target/
 !.mvn/wrapper/maven-wrapper.jar
 
+# 本地数据库备份, 不提交
+sql/*_backup_*.sql
+
 ### STS ###
 .apt_generated
 .classpath

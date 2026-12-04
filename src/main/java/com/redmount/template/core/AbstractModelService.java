@@ -6,6 +6,7 @@ import com.redmount.template.core.annotation.LogicDelete;
 import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.core.annotation.Validate;
 import com.redmount.template.core.exception.ServiceException;
+import com.redmount.template.core.query.ConditionQueryBuilder;
 import com.redmount.template.system.model.SysServiceException;
 import com.redmount.template.util.NameUtil;
 import com.redmount.template.util.ReflectUtil;
@@ -27,6 +28,12 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Autowired
     private SqlSession sqlSession;
+
+    /**
+     * 条件字符串 -> tk.mybatis 结构化条件
+     */
+    @Autowired
+    private ConditionQueryBuilder conditionQueryBuilder;
 
     /**
      * 当前泛型真实类型的Class
@@ -152,7 +159,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 }
             }
             if (StringUtils.isNotBlank(condition)) {
-                criteriaCondition.andCondition(NameUtil.transToDBCondition(condition));
+                conditionQueryBuilder.applyTo(criteriaCondition, modelClass, condition);
                 example.and(criteriaCondition);
             }
             if (modelClass.isAnnotationPresent(LogicDelete.class)) {
@@ -169,6 +176,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 retList.add(ReflectUtil.cloneObj(result, modelClass));
             }
             pageInfo.setList(retList);
+        } catch (ServiceException e) {
+            // 条件非法之类的业务异常必须抛给调用方, 不能被下面的兜底吞掉变成空结果
+            throw e;
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -260,8 +270,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             throw new RuntimeException("没有找到" + modelClass.getName() + "对应的DO");
         }
         mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
-        Condition delCondition = new Condition(annotation.baseDOMapperClass());
-        delCondition.createCriteria().andCondition(getDBConditionString(conditionString));
+        Condition delCondition = new Condition(annotation.baseDOClass());
+        Condition.Criteria delCriteria = delCondition.createCriteria();
+        if (StringUtils.isNotBlank(conditionString)) {
+            conditionQueryBuilder.applyTo(delCriteria, modelClass, conditionString);
+        }
         if (modelClass.isAnnotationPresent(LogicDelete.class)) {
             T model = null;
             try {
@@ -809,7 +822,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Override
     public int getCountByCondition(String conditionString) {
-        Condition condition = getConditionFromConditionString(this.modelBaseDOClass, conditionString);
+        Condition condition = new Condition(this.modelBaseDOClass);
+        Condition.Criteria criteria = condition.createCriteria();
+        if (StringUtils.isNotBlank(conditionString)) {
+            conditionQueryBuilder.applyTo(criteria, modelClass, conditionString);
+        }
         return getCountByCondition(condition);
     }
 
