@@ -33,7 +33,8 @@
         <fastjson2.version>2.0.66</fastjson2.version>
         <poi.version>6.0.0</poi.version>
         <commons.io.version>2.22.0</commons.io.version>
-        <freemarker.version>2.3.34</freemarker.version>
+        <!-- 2.3.35 修复了 CVE-2026-84939(模板加载路径穿越, CRITICAL), 不要回退 -->
+        <freemarker.version>2.3.35</freemarker.version>
         <!-- 代码生成器: 2.x 为全新 Builder API, 与项目内生成器代码不兼容, 故停留在 1.x 最后版本 -->
         <mybatis.generator.version>1.4.2</mybatis.generator.version>
     </properties>
