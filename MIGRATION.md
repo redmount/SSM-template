@@ -1,6 +1,6 @@
 # SSM-Template 依赖升级说明
 
-升级基线：**Spring Boot 2.1.9 / JDK 8 → Spring Boot 4.1.3 / JDK 17**（Spring Framework 7.0.11、Tomcat 11、Jackson 3）。
+升级基线：**Spring Boot 2.1.9 / JDK 8 → Spring Boot 4.1.3 / JDK 25**（Spring Framework 7.0.11、Tomcat 11、Jackson 3）。
 已通过 `mvn clean package`，并在本机 MySQL 上完成启动 + 接口冒烟测试。
 
 ## 一、依赖版本对照
@@ -8,7 +8,7 @@
 | 组件 | 原版本 | 现版本 | 说明 |
 | --- | --- | --- | --- |
 | spring-boot-starter-parent | 2.1.9.RELEASE | 4.1.3 | Spring 7 / Tomcat 11 / Jakarta EE 11 |
-| Java | 1.8 | 17 | Boot 4 最低要求 17 |
+| Java | 1.8 | 25（LTS） | Boot 4 最低要求 17，此处直接对齐最新 LTS |
 | MySQL 驱动 | mysql-connector-java 8.0.17 | com.mysql:mysql-connector-j 26.10.0 | 坐标迁移到 `com.mysql`，并跨过日历版本号分支 |
 | ORM 增强 | tk.mybatis 通用 Mapper 4.1.5 | MyBatis-Flex 1.11.8 | 换成更先进的 APT/QueryWrapper 方案 |
 | 分页 | PageHelper 5.1.10 | MyBatis-Flex 内置分页 | 去掉 PageHelper 依赖 |
@@ -26,24 +26,25 @@
 ## 二、代码改动要点
 
 1. **javax → jakarta**：`servlet / websocket / persistence / annotation` 全量替换为 `jakarta.*`。
-2. **通用 Mapper → MyBatis-Flex**：
+2. **JDK 25 下必须显式声明注解处理器**：JDK 23 起 javac 默认不执行 classpath 上的注解处理器，Lombok 会静默失效（`@Data` 生成的 getter/setter 全部消失）。已在 `maven-compiler-plugin` 里补 `annotationProcessorPaths`（版本取 Boot 管理的 `${lombok.version}`，当前 1.18.48）。
+3. **通用 Mapper → MyBatis-Flex**：
    - `core/Mapper.java` 改为继承 `com.mybatisflex.core.BaseMapper`；
    - 实体注解由 `javax.persistence` 换成 `com.mybatisflex.annotation`，`@Table(name=)`/`@Column(name=)` 改为 `@Table("")`/`@Column("")`；
    - `@Id` 统一加在 `BaseDO` 上并标注 `keyType = KeyType.None`（主键是业务侧生成的 UUID，不能交给数据库自增）。
-3. **`AbstractModelService`（约 1000 行）重写查询/保存层**：
+4. **`AbstractModelService`（约 1000 行）重写查询/保存层**：
    - `Condition/Example` 条件 → `QueryWrapper`（`eq/in/and/orderBy`）；
    - `selectByPrimaryKey / insertList / deleteByIds / updateByConditionSelective` → `selectOneById / insertBatch / deleteBatchByIds / updateByQuery`；
    - 关键字模糊查询、逻辑删除过滤、排序都用参数化 SQL 拼接，`orderBy` 只接受"字段 + asc/desc"，比原来直接拼字符串更安全。
-4. **分页**：`PageInfo` → 自定义 `core/PageResult`，字段保持 `pageNum/pageSize/total/pages/list`（另加 `hasNextPage`）。
-5. **JSON**：新增 `util/JsonUtil`（复用 Boot 的 Jackson 3 `JsonMapper`）；原全局 `FastJsonPropertyPreFilter` 改为注解：
+5. **分页**：`PageInfo` → 自定义 `core/PageResult`，字段保持 `pageNum/pageSize/total/pages/list`（另加 `hasNextPage`）。
+6. **JSON**：新增 `util/JsonUtil`（复用 Boot 的 Jackson 3 `JsonMapper`）；原全局 `FastJsonPropertyPreFilter` 改为注解：
    - `BaseDO.created/updated`、`BaseDOLogicDeletion.deleted` 加 `@JsonIgnore`；
    - 各模型的外键（`clazzPk/adviserPk/teacherPk` 等）加 `@JsonProperty(access = WRITE_ONLY)`，出参不返回、入参仍可提交。
-6. **JWT**：`Jwts.builder().claims(...).signWith(secretKey)` + `Jwts.parser().verifyWith(...).build().parseSignedClaims(...)`。密钥用配置的 `token.key` 经 SHA-256 派生成 256bit `SecretKey`（jjwt 0.12+ 对 HS256 强校验密钥长度，原来的 `YWJj` 会直接抛 `WeakKeyException`）。
-7. **接口文档**：`Swagger2Configurer` → `OpenApiConfigurer`（springdoc）；`@Api/@ApiOperation/@ApiModel/@ApiModelProperty` → `@Tag/@Operation/@Schema`。UI 路径变为 `/swagger-ui.html`，描述文件 `/v3/api-docs`（原 `doc.html` 不再提供）。
-8. **配置**：`WebMvcConfigurer` 由"继承 `WebMvcConfigurationSupport`"改为"实现 `WebMvcConfigurer` 接口"，不再手动注册 FastJson 转换器、不再自行映射 swagger 静态资源；同时补上了 `NoResourceFoundException` 的 404 处理。
-9. **`Application`**：去掉 `@EnableSwagger2/@EnableKnife4j/@Import(BeanValidatorPluginsConfiguration)`，改用 `@MapperScan("...base.repo","...system.repo","...repo")`；`MybatisConfigurer`（手写 SqlSessionFactory + tk MapperScanner + PageHelper 插件）整体删除，改由 `mybatis-flex` 的 yml 配置承担。
-10. **`SysJobConfig`** 里重复声明的 `pk/created/updated` 已删除（与 `BaseDO` 撞列，Flex 会映射两次）。
-11. **测试脚手架**：`Tester` 换成 JUnit 5（`@SpringBootTest`），`ModelCommentGenerator` 由 `tk.mybatis` 的 `MapperPlugin` 改为实现 MBG 的 `Plugin` 并输出 springdoc 注解，`lombok.var` 改为 Java 17 的 `var`。
+7. **JWT**：`Jwts.builder().claims(...).signWith(secretKey)` + `Jwts.parser().verifyWith(...).build().parseSignedClaims(...)`。密钥用配置的 `token.key` 经 SHA-256 派生成 256bit `SecretKey`（jjwt 0.12+ 对 HS256 强校验密钥长度，原来的 `YWJj` 会直接抛 `WeakKeyException`）。
+8. **接口文档**：`Swagger2Configurer` → `OpenApiConfigurer`（springdoc）；`@Api/@ApiOperation/@ApiModel/@ApiModelProperty` → `@Tag/@Operation/@Schema`。UI 路径变为 `/swagger-ui.html`，描述文件 `/v3/api-docs`（原 `doc.html` 不再提供）。
+9. **配置**：`WebMvcConfigurer` 由"继承 `WebMvcConfigurationSupport`"改为"实现 `WebMvcConfigurer` 接口"，不再手动注册 FastJson 转换器、不再自行映射 swagger 静态资源；同时补上了 `NoResourceFoundException` 的 404 处理。
+10. **`Application`**：去掉 `@EnableSwagger2/@EnableKnife4j/@Import(BeanValidatorPluginsConfiguration)`，改用 `@MapperScan("...base.repo","...system.repo","...repo")`；`MybatisConfigurer`（手写 SqlSessionFactory + tk MapperScanner + PageHelper 插件）整体删除，改由 `mybatis-flex` 的 yml 配置承担。
+11. **`SysJobConfig`** 里重复声明的 `pk/created/updated` 已删除（与 `BaseDO` 撞列，Flex 会映射两次）。
+12. **测试脚手架**：`Tester` 换成 JUnit 5（`@SpringBootTest`），`ModelCommentGenerator` 由 `tk.mybatis` 的 `MapperPlugin` 改为实现 MBG 的 `Plugin` 并输出 springdoc 注解，`lombok.var` 改为 Java 17 的 `var`。
 
 ## 三、验证结果
 
