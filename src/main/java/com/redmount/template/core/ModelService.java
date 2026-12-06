@@ -1,8 +1,7 @@
 package com.redmount.template.core;
 
-import com.github.pagehelper.PageInfo;
+import com.mybatisflex.core.query.QueryWrapper;
 import org.apache.ibatis.exceptions.TooManyResultsException;
-import tk.mybatis.mapper.entity.Condition;
 
 import java.lang.reflect.Field;
 import java.util.List;
@@ -30,21 +29,22 @@ public interface ModelService<T> {
     /**
      * 取带关系的列表
      *
-     * @param pageInfo  带分页的主表数据
+     * @param page      带分页的主表数据
      * @param relations 关系数据
      * @return 带分页, 带关系的列表
      */
-    PageInfo listAutomaticallyWithRelations(PageInfo pageInfo, String relations);
+    PageResult<T> listAutomaticallyWithRelations(PageResult<T> page, String relations);
 
     /**
      * 取符合条件的实体列表
      *
      * @param keywords  关键字
+     * @param condition 条件(小驼峰形式,SQL子语句)
      * @param relations 关系数据
      * @param orderBy   排序
      * @return 带关系数据的排序的实体列表
      */
-    PageInfo listAutomaticallyWithoutRelations(String keywords, String condition, String relations, String orderBy, int page, int size);
+    PageResult<T> listAutomaticallyWithoutRelations(String keywords, String condition, String relations, String orderBy, int page, int size);
 
     /**
      * 自动保存
@@ -84,7 +84,7 @@ public interface ModelService<T> {
      * 主供后台使用
      *
      * @param model           主实体对象
-     * @param field           要加载的属性
+     * @param field           要取的属性
      * @param conditionString 子属性的条件(小驼峰字符串形式)
      * @return 按条件加载的一对多关系之后的主实体对象
      */
@@ -95,11 +95,11 @@ public interface ModelService<T> {
      * 主供后台使用
      *
      * @param model     主实体对象
-     * @param field     要加载的属性
+     * @param field     要取的属性
      * @param condition 子属性的条件(小驼峰形式)
      * @return 按条件加载的一对多关系之后的主实体对象
      */
-    T loadOneToOneRelation(T model, Field field, Condition condition);
+    T loadOneToOneRelation(T model, Field field, QueryWrapper condition);
 
     /**
      * 加载一对多关系
@@ -130,7 +130,7 @@ public interface ModelService<T> {
      * @param condition 针对子实体的条件
      * @return 增加了子实体列表的主实体对象
      */
-    T loadOneToManyRelation(T model, Field field, Condition condition);
+    T loadOneToManyRelation(T model, Field field, QueryWrapper condition);
 
     /**
      * 加载多对多关系
@@ -161,7 +161,7 @@ public interface ModelService<T> {
      * @param condition 子属性的条件(小驼峰形式)
      * @return 按条件加载的多对多关系之后的主实体对象
      */
-    T loadManyToManyRelation(T model, Field field, Condition condition);
+    T loadManyToManyRelation(T model, Field field, QueryWrapper condition);
 
     /**
      * 保存实体中的一对一关系
@@ -201,7 +201,7 @@ public interface ModelService<T> {
     /**
      * 批量持久化
      *
-     * @param models 需要存储的实体列表,未实现完毕.
+     * @param models 需要存储的实体列表
      * @return 已保存的实体列表
      */
     List<T> save(List<T> models);
@@ -259,10 +259,10 @@ public interface ModelService<T> {
     /**
      * 根据条件查找
      *
-     * @param condition condition 对象
+     * @param condition 查询条件
      * @return 符合条件的对象List
      */
-    List<T> findByCondition(Condition condition);
+    List<T> findByCondition(QueryWrapper condition);
 
     /**
      * 取全表
@@ -274,10 +274,10 @@ public interface ModelService<T> {
     /**
      * 根据条件删除
      *
-     * @param condition condition对象
+     * @param condition 查询条件
      * @return 删除的条数
      */
-    int deleteByCondition(Condition condition); //根据条件删除
+    int deleteByCondition(QueryWrapper condition);
 
     /**
      * 根据条件字符串取数量
@@ -290,10 +290,10 @@ public interface ModelService<T> {
     /**
      * 根据条件取数量
      *
-     * @param condition condition对象
+     * @param condition 查询条件
      * @return 符合条件的数量
      */
-    int getCountByCondition(Condition condition);
+    int getCountByCondition(QueryWrapper condition);
 
     /**
      * 取实体注释模型
@@ -306,7 +306,7 @@ public interface ModelService<T> {
      * 自定义取数据的方法, 该方法会在挂完关系之后执行
      * 以满足自定义数据结构的需求
      *
-     * @param model 已经查询到的实体
+     * @param model     已经查询到的实体
      * @param relations 关系数据字符串
      * @return 自定义实体
      */
@@ -328,7 +328,7 @@ public interface ModelService<T> {
      * 保存自定义模型之后需要做的事.
      * 这里也可以实现自定义存储, 多线程记录啊, 什么的.
      *
-     * @param model 自定义数据模型
+     * @param model 保存完之后的数据模型
      * @return 保存完之后的数据模型
      */
     T afterSaveModel(T model);

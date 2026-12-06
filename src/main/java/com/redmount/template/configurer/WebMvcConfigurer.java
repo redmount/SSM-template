@@ -1,42 +1,40 @@
 package com.redmount.template.configurer;
 
-import com.alibaba.fastjson.JSON;
-import com.alibaba.fastjson.serializer.SerializerFeature;
-import com.alibaba.fastjson.support.config.FastJsonConfig;
-import com.alibaba.fastjson.support.spring.FastJsonHttpMessageConverter;
 import com.redmount.template.core.Result;
 import com.redmount.template.core.ResultCode;
 import com.redmount.template.core.exception.AuthorizationException;
 import com.redmount.template.core.exception.ServiceException;
+import com.redmount.template.util.JsonUtil;
 import com.redmount.template.util.RequestUtil;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
-import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurationSupport;
 
-import javax.servlet.ServletException;
-import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.nio.charset.Charset;
 import java.util.List;
 
 /**
  * Spring MVC 配置
+ * <p>
+ * Spring Boot 4 下改为实现 {@link WebMvcConfigurer} 接口(而不是继承 WebMvcConfigurationSupport)，
+ * 这样可以保留 Boot 对 MVC 的自动配置(包括 springdoc 的 swagger-ui 资源映射)。
+ * JSON 转换器不再自行注册，直接使用 Boot 自动配置的 Jackson 3。
  *
  * @author 朱峰
  */
 @Configuration
-public class WebMvcConfigurer extends WebMvcConfigurationSupport {
+public class WebMvcConfigurer implements org.springframework.web.servlet.config.annotation.WebMvcConfigurer {
 
     private final Logger logger = LoggerFactory.getLogger(WebMvcConfigurer.class);
     /**
@@ -44,37 +42,6 @@ public class WebMvcConfigurer extends WebMvcConfigurationSupport {
      */
     @Value("${spring.profiles.active}")
     private String env;
-
-    @Override
-    public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        registerStaticResource(registry);
-    }
-
-    private void registerStaticResource(ResourceHandlerRegistry registry) {
-        if ("dev".equals(env)) {
-            registry.addResourceHandler("swagger-ui.html").addResourceLocations("classpath:/META-INF/resources/");
-            registry.addResourceHandler("doc.html").addResourceLocations("classpath:/META-INF/resources/");
-            registry.addResourceHandler("/webjars/**").addResourceLocations("classpath:/META-INF/resources/webjars/");
-        }
-        super.addResourceHandlers(registry);
-    }
-
-    /**
-     * 使用阿里 FastJson 作为JSON MessageConverter
-     *
-     * @param converters MVC转换器
-     */
-    @Override
-    public void configureMessageConverters(List<HttpMessageConverter<?>> converters) {
-        FastJsonHttpMessageConverter converter = new FastJsonHttpMessageConverter();
-        FastJsonConfig config = new FastJsonConfig();
-        config.setSerializeFilters(new FastJsonPropertyPreFilter());
-        config.setSerializerFeatures(SerializerFeature.DisableCircularReferenceDetect); // 禁用循环引用特性
-        // 按需配置，更多参考FastJson文档哈
-        converter.setFastJsonConfig(config);
-        converter.setDefaultCharset(Charset.forName("UTF-8"));
-        converters.add(converter);
-    }
 
     /**
      * 统一异常处理
@@ -92,30 +59,29 @@ public class WebMvcConfigurer extends WebMvcConfigurationSupport {
             // logger.info("Body:" + RequestUtil.getBodyStringFromRequest(request));
             logger.info("请求IP:" + RequestUtil.getIpAddress(request));
             Result result = new Result();
-            if (e instanceof ServiceException) {
+            if (e instanceof ServiceException serviceException) {
                 //业务失败的异常，如“账号或密码错误”
                 result.setCode(ResultCode.SERVICE_EXCEPTION)
-                        .setException(((ServiceException) e).getException())
+                        .setException(serviceException.getException())
                         .setData(null);
-                logger.info(JSON.toJSONString(((ServiceException) e).getException()));
+                logger.info(JsonUtil.toJson(serviceException.getException()));
                 // 如果返回的业务异常有值,则在message里输入此值
-                if (((ServiceException) e).getException() != null) {
-                    result.setMessage(((ServiceException) e).getException().getTitle());
+                if (serviceException.getException() != null) {
+                    result.setMessage(serviceException.getException().getTitle());
                 } else {
                     result.setMessage("未知异常");
                 }
                 logger.info(e.getMessage());
             } else if (e instanceof AuthorizationException) {
                 result.setCode(ResultCode.UNAUTHORIZED).setMessage(e.getMessage());
-            } else if (e instanceof NoHandlerFoundException) {
+            } else if (e instanceof NoHandlerFoundException || e instanceof NoResourceFoundException) {
                 result.setCode(ResultCode.NOT_FOUND).setMessage("接口 [" + request.getRequestURI() + "] 不存在");
             } else if (e instanceof ServletException) {
                 result.setCode(ResultCode.FAIL).setMessage(e.getMessage()).setData(e.getStackTrace());
             } else {
                 result.setCode(ResultCode.INTERNAL_SERVER_ERROR).setMessage("接口 [" + request.getRequestURI() + "] 内部错误：【" + e.getMessage() + "】，请联系管理员");
                 String message;
-                if (handler instanceof HandlerMethod) {
-                    HandlerMethod handlerMethod = (HandlerMethod) handler;
+                if (handler instanceof HandlerMethod handlerMethod) {
                     message = String.format("接口 [%s] 出现异常，方法：%s.%s，异常摘要：%s",
                             request.getRequestURI(),
                             handlerMethod.getBean().getClass().getName(),
@@ -172,7 +138,7 @@ public class WebMvcConfigurer extends WebMvcConfigurationSupport {
         response.setHeader("Content-type", "application/json;charset=UTF-8");
         response.setStatus(result.getCode());
         try {
-            response.getWriter().write(JSON.toJSONString(result));
+            response.getWriter().write(JsonUtil.toJson(result));
         } catch (IOException ex) {
             logger.error(ex.getMessage());
         }

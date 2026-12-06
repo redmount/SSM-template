@@ -1,17 +1,15 @@
 package com.redmount.template;
 
-
-import org.junit.runner.RunWith;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.annotation.Rollback;
-import org.springframework.test.context.junit4.SpringRunner;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 单元测试继承该类即可
+ * 单元测试继承该类即可。
+ * <p>
+ * Spring Boot 4 默认只支持 JUnit 5(Jupiter)，原 JUnit 4 的 @RunWith(SpringRunner.class) 已移除，
+ * 这里改用 JUnit 5 的 @SpringBootTest；@Transactional 标注的测试默认回滚。
  */
-@RunWith(SpringRunner.class)
 @SpringBootTest(classes = Application.class)
 @Transactional
-@Rollback
-public abstract class Tester {}
+public abstract class Tester {
+}

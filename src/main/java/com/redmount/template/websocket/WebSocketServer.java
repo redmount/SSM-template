@@ -1,13 +1,13 @@
 package com.redmount.template.websocket;
 
-import com.alibaba.fastjson.JSON;
+import com.redmount.template.util.JsonUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import javax.annotation.PostConstruct;
-import javax.websocket.*;
-import javax.websocket.server.ServerEndpoint;
+import jakarta.annotation.PostConstruct;
+import jakarta.websocket.*;
+import jakarta.websocket.server.ServerEndpoint;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
@@ -40,7 +40,7 @@ public class WebSocketServer {
         Map<String, Object> map = new HashMap<>();
         map.put("bizName", "System");
         map.put("data", "有连接加入，当前连接数为：" + cnt);
-        SendMessage(session, JSON.toJSONString(map));
+        SendMessage(session, JsonUtil.toJson(map));
     }
 
     /**

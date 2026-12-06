@@ -1,8 +1,8 @@
 package com.redmount.template.core;
 
-import com.github.pagehelper.PageHelper;
-import com.github.pagehelper.PageInfo;
 import com.google.common.base.CaseFormat;
+import com.mybatisflex.core.paginate.Page;
+import com.mybatisflex.core.query.QueryWrapper;
 import com.redmount.template.core.annotation.LogicDelete;
 import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.core.annotation.Validate;
@@ -10,14 +10,11 @@ import com.redmount.template.core.exception.ServiceException;
 import com.redmount.template.system.model.SysServiceException;
 import com.redmount.template.util.NameUtil;
 import com.redmount.template.util.ReflectUtil;
-import io.swagger.annotations.ApiModel;
-import io.swagger.annotations.ApiModelProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.exceptions.TooManyResultsException;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.beans.factory.annotation.Autowired;
-import tk.mybatis.mapper.entity.Condition;
-import tk.mybatis.mapper.entity.Example;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.ParameterizedType;
@@ -65,7 +62,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         if (mapper == null) {
             throw new RuntimeException(modelClass.getName() + "没有RelationData注解");
         }
-        Object baseResult = mapper.selectByPrimaryKey(pk);
+        Object baseResult = mapper.selectOneById(pk);
         if (baseResult == null) {
             return null;
         }
@@ -111,70 +108,57 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     /**
      * 取带关系的列表
      *
-     * @param pageInfo  带分页信息的主表列表
+     * @param page      带分页信息的主表列表
      * @param relations 关系数据
      * @return 带关系的实体列表
      */
     @Override
-    public PageInfo listAutomaticallyWithRelations(PageInfo pageInfo, String relations) {
-        List<Object> resultWithRelations = new ArrayList<>();
-        List<T> list = pageInfo.getList();
-        for (T item : list) {
+    public PageResult<T> listAutomaticallyWithRelations(PageResult<T> page, String relations) {
+        List<T> resultWithRelations = new ArrayList<>();
+        for (T item : page.getList()) {
             resultWithRelations.add(getAutomaticallyWithModel(item, relations));
         }
-        pageInfo.setList(resultWithRelations);
-        return pageInfo;
+        page.setList(resultWithRelations);
+        return page;
     }
 
     /**
      * 取符合条件的实体列表(不带关系)
      *
      * @param keywords  关键字
+     * @param condition 条件
      * @param relations 关系数据
      * @param orderBy   排序
      * @return 带排序和条件的数据实体列表
      */
     @Override
-    public PageInfo listAutomaticallyWithoutRelations(String keywords, String condition, String relations, String orderBy, int page, int size) {
-        List<T> retList = new ArrayList<>();
+    public PageResult<T> listAutomaticallyWithoutRelations(String keywords, String condition, String relations, String orderBy, int page, int size) {
+        mapper = (Mapper) sqlSession.getMapper(modelAnnotation.baseDOMapperClass());
+        QueryWrapper query = QueryWrapper.create();
         List<Field> fields = ReflectUtil.getKeywordsFields(modelClass);
-        List<Object> results;
-        PageInfo pageInfo = null;
-        try {
-            mapper = (Mapper) sqlSession.getMapper(modelAnnotation.baseDOMapperClass());
-            Example example = new Condition(modelAnnotation.baseDOClass());
-            Condition.Criteria criteriaKeywords = example.createCriteria();
-            Condition.Criteria criteriaCondition = example.createCriteria();
-            if (StringUtils.isNotBlank(keywords)) {
-                for (Field field : fields) {
-                    if (field.getType() != String.class) {
-                        throw new IllegalArgumentException("@Keywords 注解只能标记在String类型的字段上:" + field.toString());
-                    }
-                    criteriaKeywords.orLike(field.getName(), "%" + keywords + "%");
+        if (StringUtils.isNotBlank(keywords)) {
+            List<String> keywordParts = new ArrayList<>();
+            List<Object> keywordArgs = new ArrayList<>();
+            for (Field field : fields) {
+                if (field.getType() != String.class) {
+                    throw new IllegalArgumentException("@Keywords 注解只能标记在String类型的字段上:" + field);
                 }
+                keywordParts.add(column(field.getName()) + " LIKE ?");
+                keywordArgs.add("%" + keywords + "%");
             }
-            if (StringUtils.isNotBlank(condition)) {
-                criteriaCondition.andCondition(NameUtil.transToDBCondition(condition));
-                example.and(criteriaCondition);
+            if (!keywordParts.isEmpty()) {
+                query.and("(" + String.join(" OR ", keywordParts) + ")", keywordArgs.toArray());
             }
-            if (modelClass.isAnnotationPresent(LogicDelete.class)) {
-                example.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
-            }
-            if (StringUtils.isNotBlank(orderBy)) {
-                example.setOrderByClause(CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, orderBy));
-            }
-
-            PageHelper.startPage(page, size);
-            results = mapper.selectByCondition(example);
-            pageInfo = new PageInfo(results);
-            for (Object result : results) {
-                retList.add(ReflectUtil.cloneObj(result, modelClass));
-            }
-            pageInfo.setList(retList);
-        } catch (Exception e) {
-            e.printStackTrace();
         }
-        return pageInfo;
+        if (StringUtils.isNotBlank(condition)) {
+            query.and("(" + NameUtil.transToDBCondition(condition) + ")");
+        }
+        if (modelClass.isAnnotationPresent(LogicDelete.class)) {
+            query.and(logicDeleteCondition());
+        }
+        applyOrderBy(query, orderBy);
+        Page<Object> resultPage = mapper.paginate(page, size, query);
+        return PageResult.of(resultPage).map(item -> (T) ReflectUtil.cloneObj(item, modelClass));
     }
 
     /**
@@ -186,7 +170,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     public T saveAutomatically(T model, boolean forceSaveNull) {
         validateModelToSave(model);
-        if(!beforeSaveModel(model)){
+        if (!beforeSaveModel(model)) {
             return model;
         }
         String mainPk = model.getPk();
@@ -201,9 +185,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             mapper.insert(model);
         } else {
             if (forceSaveNull) {
-                mapper.updateByPrimaryKey(model);
+                // 全字段更新, 等同于原 updateByPrimaryKey
+                mapper.update(model, false);
             } else {
-                mapper.updateByPrimaryKeySelective(model);
+                // 忽略 null 字段更新, 等同于原 updateByPrimaryKeySelective
+                mapper.update(model, true);
             }
         }
         relationFields = ReflectUtil.getRelationFields(model);
@@ -226,7 +212,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         }
         mapper = initMainMapper();
         model.setUpdated(new Date());
-        mapper.updateByPrimaryKeySelective(model);
+        mapper.update(model, true);
         return afterSaveModel(model);
     }
 
@@ -244,9 +230,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             example.setDeleted(true);
             example.setPk(pk);
             Object obj = ReflectUtil.cloneObj(example, modelClass);
-            return mapper.updateByPrimaryKeySelective(obj);
+            return mapper.update(obj, true);
         }
-        return mapper.deleteByPrimaryKey(pk);
+        return mapper.deleteById(pk);
     }
 
     /**
@@ -262,22 +248,22 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             throw new RuntimeException("没有找到" + modelClass.getName() + "对应的DO");
         }
         mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
-        Condition delCondition = new Condition(annotation.baseDOMapperClass());
-        delCondition.createCriteria().andCondition(getDBConditionString(conditionString));
+        QueryWrapper delCondition = QueryWrapper.create();
+        if (StringUtils.isNotBlank(conditionString)) {
+            delCondition.and(getDBConditionString(conditionString));
+        }
         if (modelClass.isAnnotationPresent(LogicDelete.class)) {
             T model = null;
             try {
-                model = modelClass.newInstance();
-            } catch (InstantiationException e) {
-                e.printStackTrace();
-            } catch (IllegalAccessException e) {
+                model = modelClass.getDeclaredConstructor().newInstance();
+            } catch (ReflectiveOperationException e) {
                 e.printStackTrace();
             }
             ReflectUtil.setFieldValue(model, ProjectConstant.TOMSTONED_FIELD, true);
-            return mapper.updateByConditionSelective(model, delCondition);
+            return mapper.updateByQuery(model, true, delCondition);
         }
 
-        return mapper.deleteByCondition(delCondition);
+        return mapper.deleteByQuery(delCondition);
     }
 
     /**
@@ -289,7 +275,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T loadOneToOneRelation(T model, Field field) {
-        return loadOneToOneRelation(model, field, (Condition) null);
+        return loadOneToOneRelation(model, field, (QueryWrapper) null);
     }
 
     /**
@@ -303,7 +289,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T loadOneToOneRelation(T model, Field field, String conditionString) {
-        Condition condition = getConditionByFieldAndConditionString(field, conditionString);
+        QueryWrapper condition = getConditionByFieldAndConditionString(field, conditionString);
         if (condition == null) {
             return model;
         }
@@ -315,26 +301,25 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * 主供后台使用
      *
      * @param model     主实体对象
-     * @param field     要加载的属性
+     * @param field     要取的属性
      * @param condition 子属性的条件(小驼峰形式)
      * @return 按条件加载的一对多关系之后的主实体对象
      */
     @Override
-    public T loadOneToOneRelation(T model, Field field, Condition condition) {
+    public T loadOneToOneRelation(T model, Field field, QueryWrapper condition) {
         RelationData fieldRelationDataAnnotation = field.getAnnotation(RelationData.class);
         mapper = initMapperByMapperClass(fieldRelationDataAnnotation.baseDOMapperClass());
         Object result;
         if (StringUtils.isNotBlank(fieldRelationDataAnnotation.mainProperty())) {
             String javaMainFieldName = fieldRelationDataAnnotation.mainProperty();
             if (condition == null) {
-                condition = new Condition(fieldRelationDataAnnotation.baseDOClass());
-                condition.createCriteria();
+                condition = QueryWrapper.create();
             }
             if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-                condition.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
+                condition.and(logicDeleteCondition());
             }
-            condition.and().andEqualTo(javaMainFieldName, model.getPk());
-            result = mapper.selectByCondition(condition);
+            condition.and(column(javaMainFieldName) + " = ?", model.getPk());
+            result = mapper.selectListByQuery(condition);
             if (((List) result).size() > 1) {
                 throw new TooManyResultsException("查询出的结果过多:表:" + fieldRelationDataAnnotation.baseDOClass() + ",字段:" + javaMainFieldName + ",值:" + model.getPk());
             }
@@ -350,14 +335,13 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 pk = "";
             }
             if (condition == null) {
-                condition = new Condition(fieldRelationDataAnnotation.baseDOClass());
-                condition.createCriteria();
+                condition = QueryWrapper.create();
             }
             if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-                condition.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
+                condition.and(logicDeleteCondition());
             }
-            condition.and().andEqualTo(ProjectConstant.PRIMARY_KEY_FIELD_NAME, pk);
-            result = mapper.selectByCondition(condition);
+            condition.and(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME) + " = ?", pk);
+            result = mapper.selectListByQuery(condition);
             if (((List) result).size() > 0) {
                 if (((List) result).size() > 1) {
                     throw new TooManyResultsException();
@@ -380,7 +364,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T loadOneToManyRelation(T model, Field field) {
-        return loadOneToManyRelation(model, field, (Condition) null);
+        return loadOneToManyRelation(model, field, (QueryWrapper) null);
     }
 
     /**
@@ -394,7 +378,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T loadOneToManyRelation(T model, Field field, String conditionString) {
-        Condition condition = getConditionByFieldAndConditionString(field, conditionString);
+        QueryWrapper condition = getConditionByFieldAndConditionString(field, conditionString);
         if (condition == null) {
             return model;
         }
@@ -411,20 +395,18 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 增加了子实体列表的主实体对象
      */
     @Override
-    public T loadOneToManyRelation(T model, Field field, Condition condition) {
+    public T loadOneToManyRelation(T model, Field field, QueryWrapper condition) {
         RelationData fieldAnnotation = field.getAnnotation(RelationData.class);
         mapper = initMapperByMapperClass(fieldAnnotation.baseDOMapperClass());
-        Class realSlaveDOClass = fieldAnnotation.baseDOClass();
         String javaMainFieldName = fieldAnnotation.mainProperty();
         if (condition == null) {
-            condition = new Condition(realSlaveDOClass);
-            condition.createCriteria();
+            condition = QueryWrapper.create();
         }
-        condition.and().andEqualTo(javaMainFieldName, model.getPk());
+        condition.and(column(javaMainFieldName) + " = ?", model.getPk());
         if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-            condition.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
+            condition.and(logicDeleteCondition());
         }
-        Object result = mapper.selectByCondition(condition);
+        Object result = mapper.selectListByQuery(condition);
         ReflectUtil.setFieldValue(model, field.getName(), result);
         return model;
     }
@@ -438,7 +420,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T loadManyToManyRelation(T model, Field field) {
-        return loadManyToManyRelation(model, field, (Condition) null);
+        return loadManyToManyRelation(model, field, (QueryWrapper) null);
     }
 
     /**
@@ -452,7 +434,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T loadManyToManyRelation(T model, Field field, String conditionString) {
-        Condition condition = getConditionByFieldAndConditionString(field, conditionString);
+        QueryWrapper condition = getConditionByFieldAndConditionString(field, conditionString);
         if (condition == null) {
             return model;
         }
@@ -479,9 +461,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             mapper = initMapperByMapperClass(currentFieldRelationDataAnnotation.baseDOMapperClass());
             BaseDO targetObject = null;
             try {
-                targetObject = (BaseDO) currentFieldRelationDataAnnotation.baseDOClass().newInstance();
+                targetObject = (BaseDO) currentFieldRelationDataAnnotation.baseDOClass().getDeclaredConstructor().newInstance();
                 targetObject = ReflectUtil.cloneObj(currentFieldValue, targetObject.getClass());
-            } catch (InstantiationException | IllegalAccessException e) {
+            } catch (ReflectiveOperationException e) {
                 e.printStackTrace();
             }
             assert targetObject != null;
@@ -499,8 +481,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 targetObject.setCreated(new Date());
                 mapper.insert(targetObject);
             } else {
-
-                mapper.updateByPrimaryKeySelective(targetObject);
+                mapper.update(targetObject, true);
             }
         }
         return model;
@@ -519,22 +500,22 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         RelationData currentFieldRelationDataAnnotation = field.getAnnotation(RelationData.class);
         String javaMainFieldName = currentFieldRelationDataAnnotation.mainProperty();
         mapper = initMapperByMapperClass(currentFieldRelationDataAnnotation.baseDOMapperClass());
-        Condition condition = new Condition(currentFieldRelationDataAnnotation.baseDOClass());
-        condition.createCriteria().andEqualTo(javaMainFieldName, model.getPk());
+        QueryWrapper condition = QueryWrapper.create()
+                .eq(column(javaMainFieldName), model.getPk());
         BaseDO childDOWithoutMainPk = null;
         try {
-            childDOWithoutMainPk = (BaseDO) currentFieldRelationDataAnnotation.baseDOClass().newInstance();
-        } catch (InstantiationException | IllegalAccessException e) {
+            childDOWithoutMainPk = (BaseDO) currentFieldRelationDataAnnotation.baseDOClass().getDeclaredConstructor().newInstance();
+        } catch (ReflectiveOperationException e) {
             e.printStackTrace();
         }
         ReflectUtil.setFieldValue(childDOWithoutMainPk, javaMainFieldName, "");
-        mapper.updateByConditionSelective(childDOWithoutMainPk, condition);
+        mapper.updateByQuery(childDOWithoutMainPk, true, condition);
         assert currentFieldValue != null;
         for (Object currentItem : currentFieldValue) {
             if (!StringUtils.isBlank(((BaseDO) currentItem).getPk())) {
                 ReflectUtil.setFieldValue(currentItem, javaMainFieldName, model.getPk());
                 ((BaseDO) currentItem).setUpdated(new Date());
-                mapper.updateByPrimaryKeySelective(currentItem);
+                mapper.update(currentItem, true);
             } else {
                 System.out.println("子表没有pk");
             }
@@ -556,9 +537,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         mapper = initMapperByMapperClass(currentFieldRelationDataAnnotation.relationDOMapperClass());
         javaMainFieldName = currentFieldRelationDataAnnotation.mainProperty();
         javaTargetFieldName = currentFieldRelationDataAnnotation.foreignProperty();
-        Condition condition = new Condition(field.getAnnotation(RelationData.class).relationDOClass());
-        condition.createCriteria().andEqualTo(javaMainFieldName, model.getPk());
-        mapper.deleteByCondition(condition);
+        QueryWrapper condition = QueryWrapper.create()
+                .eq(column(javaMainFieldName), model.getPk());
+        mapper.deleteByQuery(condition);
         Field relationDataField = null;
         try {
             relationDataField = ReflectUtil.getRelationDataField(Class.forName(((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0].getTypeName()), currentFieldRelationDataAnnotation.relationDOClass());
@@ -573,8 +554,8 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 currentRelationDO = ReflectUtil.getFieldValue(currentRelationListItem, relationDataField.getName());
             } else {
                 try {
-                    currentRelationDO = currentFieldRelationDataAnnotation.relationDOClass().newInstance();
-                } catch (InstantiationException | IllegalAccessException e) {
+                    currentRelationDO = currentFieldRelationDataAnnotation.relationDOClass().getDeclaredConstructor().newInstance();
+                } catch (ReflectiveOperationException e) {
                     e.printStackTrace();
                 }
             }
@@ -600,14 +581,14 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 按条件加载的多对多关系之后的主实体对象
      */
     @Override
-    public T loadManyToManyRelation(T model, Field field, Condition condition) {
+    public T loadManyToManyRelation(T model, Field field, QueryWrapper condition) {
         RelationData fieldRelationDataAnnotation = field.getDeclaredAnnotation(RelationData.class);
         mapper = initMapperByMapperClass(fieldRelationDataAnnotation.relationDOMapperClass());
         String javaMainFieldName = fieldRelationDataAnnotation.mainProperty();
         Object result = null;
-        Condition relationCondition = new Condition(fieldRelationDataAnnotation.relationDOClass());
-        relationCondition.createCriteria().andEqualTo(javaMainFieldName, model.getPk());
-        Object relationResults = mapper.selectByCondition(relationCondition);
+        QueryWrapper relationCondition = QueryWrapper.create()
+                .eq(column(javaMainFieldName), model.getPk());
+        Object relationResults = mapper.selectListByQuery(relationCondition);
         if (((List) relationResults).size() > 0) {
             List<String> targetPkList = new ArrayList<>();
             String javaTargetFieldName = fieldRelationDataAnnotation.foreignProperty();
@@ -615,10 +596,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 targetPkList.add(Objects.requireNonNull(ReflectUtil.getFieldValue(target, javaTargetFieldName)).toString());
             }
             if (condition == null) {
-                condition = new Condition(fieldRelationDataAnnotation.baseDOClass());
-                condition.createCriteria();
+                condition = QueryWrapper.create();
             }
-            condition.and().andIn(ProjectConstant.PRIMARY_KEY_FIELD_NAME, targetPkList);
+            condition.in(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME), targetPkList);
             Class realSlaveDOClass = null;
             try {
                 realSlaveDOClass = Class.forName(((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0].getTypeName());
@@ -627,11 +607,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             }
             assert realSlaveDOClass != null;
             if (realSlaveDOClass.isAnnotationPresent(LogicDelete.class)) {
-                condition.and().andNotEqualTo(ProjectConstant.TOMSTONED_FIELD, true).orIsNull(ProjectConstant.TOMSTONED_FIELD);
+                condition.and(logicDeleteCondition());
             }
             mapper = initMapperByMapperClass(fieldRelationDataAnnotation.baseDOMapperClass());
 
-            result = mapper.selectByCondition(condition);
+            result = mapper.selectListByQuery(condition);
             Field relationDataField = ReflectUtil.getRelationDataField(realSlaveDOClass, fieldRelationDataAnnotation.relationDOClass());
             if (relationDataField != null) {
                 result = fillRelationData(field, relationDataField, realSlaveDOClass, (List) relationResults, (List) result);
@@ -649,9 +629,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     public SortedMap getSchema() {
         SortedMap<String, Object> mainMap = new TreeMap<>();
-        ApiModel ann = modelClass.getAnnotation(ApiModel.class);
-        if (ann != null) {
-            mainMap.put(modelClass.getSimpleName() + " (" + ann.value() + ")", genExample(modelClass, true));
+        Schema ann = modelClass.getAnnotation(Schema.class);
+        if (ann != null && StringUtils.isNotBlank(ann.description())) {
+            mainMap.put(modelClass.getSimpleName() + " (" + ann.description() + ")", genExample(modelClass, true));
         } else {
             mainMap.put(modelClass.getSimpleName(), genExample(modelClass, true));
         }
@@ -665,10 +645,10 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         if (StringUtils.isBlank(model.getPk())) {
             model.setPk(UUID.randomUUID().toString());
             model.setCreated(new Date());
-            mapper.insertSelective(model);
+            mapper.insert(model);
         } else {
             model.setUpdated(new Date());
-            mapper.updateByPrimaryKeySelective(model);
+            mapper.update(model, true);
         }
         return model;
     }
@@ -692,7 +672,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         for (T model : updateList) {
             retList.add(this.save(model));
         }
-        mapper.insertList(insertList);
+        if (!insertList.isEmpty()) {
+            mapper.insertBatch(insertList);
+        }
         retList.addAll(insertList);
         return retList;
     }
@@ -700,14 +682,14 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     public boolean deleteById(String id) {
         mapper = initMainMapper();
-        mapper.deleteByPrimaryKey(id);
+        mapper.deleteById(id);
         return true;
     }
 
     @Override
     public boolean deleteByIds(String ids) {
         mapper = initMainMapper();
-        mapper.deleteByIds(ids);
+        mapper.deleteBatchByIds(splitIds(ids));
         return true;
     }
 
@@ -715,40 +697,32 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     public T update(T model) {
         mapper = initMainMapper();
         model.setUpdated(new Date());
-        mapper.updateByPrimaryKeySelective(model);
+        mapper.update(model, true);
         return model;
     }
 
     @Override
     public T findById(String id) {
         mapper = initMainMapper();
-        return (T) mapper.selectByPrimaryKey(id);
+        return (T) mapper.selectOneById(id);
     }
 
     @Override
     public T findBy(String fieldName, Object value) throws TooManyResultsException {
         mapper = initMainMapper();
-        try {
-            T model = modelClass.newInstance();
-            Field field = modelClass.getDeclaredField(fieldName);
-            field.setAccessible(true);
-            field.set(model, value);
-            return (T) mapper.selectOne(model);
-        } catch (ReflectiveOperationException e) {
-            throw new ServiceException(e.getMessage(), e);
-        }
+        return (T) mapper.selectOneByQuery(QueryWrapper.create().eq(column(fieldName), value));
     }
 
     @Override
     public List<T> findByIds(String ids) {
         mapper = initMainMapper();
-        return mapper.selectByIds(ids);
+        return mapper.selectListByIds(splitIds(ids));
     }
 
     @Override
-    public List<T> findByCondition(Condition condition) {
+    public List<T> findByCondition(QueryWrapper condition) {
         mapper = initMainMapper();
-        return mapper.selectByCondition(condition);
+        return mapper.selectListByQuery(condition);
     }
 
     @Override
@@ -758,14 +732,14 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     @Override
-    public int deleteByCondition(Condition condition) {
+    public int deleteByCondition(QueryWrapper condition) {
         mapper = initMainMapper();
-        return mapper.deleteByCondition(condition);
+        return mapper.deleteByQuery(condition);
     }
 
     @Override
     public int getCountByCondition(String conditionString) {
-        Condition condition = getConditionFromConditionString(this.modelBaseDOClass, conditionString);
+        QueryWrapper condition = getConditionFromConditionString(this.modelBaseDOClass, conditionString);
         return getCountByCondition(condition);
     }
 
@@ -776,16 +750,16 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 符合条件的数量
      */
     @Override
-    public int getCountByCondition(Condition condition) {
+    public int getCountByCondition(QueryWrapper condition) {
         mapper = initMainMapper();
-        return mapper.selectCountByCondition(condition);
+        return (int) mapper.selectCountByQuery(condition);
     }
 
     /**
      * 自定义取数据的方法, 该方法会在挂完关系之后执行
      * 以满足自定义数据结构的需求
      *
-     * @param model 已经查询到的实体
+     * @param model     已经查询到的实体
      * @param relations 关系数据列表
      * @return 自定义实体
      */
@@ -799,14 +773,14 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * 这里可以实现自定义的存储.
      * 还可以通过返回值控制是否继续使用save方法进行保存
      * true: 继续保存
-     * false: 不继续保存
+     * false: 不继续保存(默认走标准保存流程, 需要特殊处理的子类重写本方法并返回 false)
      *
      * @param model 自定义数据模型
      * @return 是否继续使用save方法进行保存
      */
     @Override
     public boolean beforeSaveModel(T model) {
-        return false;
+        return true;
     }
 
     /**
@@ -841,7 +815,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 带注释的实体模型Map
      */
     private Map genExample(Class cls, boolean isMainType) {
-        ApiModelProperty ann;
+        Schema ann;
         RelationData relationAnn;
         Map<String, Object> map = new HashMap<>();
         StringBuilder description;
@@ -852,7 +826,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         assert fieldList != null;
         for (Field field : fieldList) {
             description = new StringBuilder();
-            ann = field.getAnnotation(ApiModelProperty.class);
+            ann = field.getAnnotation(Schema.class);
             relationAnn = field.getAnnotation(RelationData.class);
             if (relationAnn != null) {
                 if (isMainType && relationAnn.isRelation()) {
@@ -868,19 +842,19 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                         continue;
                     }
                     description.append(field.getType().getSimpleName());
-                    map.put(field.getName() + " (" + ann.value() + ")", description.toString());
+                    map.put(field.getName() + " (" + ann.description() + ")", description.toString());
                 }
             } else if (relationAnn != null) {
                 if (relationAnn.isRelation() || isMainType) {
                     if (field.getType() == List.class) {
                         if (ann != null) {
-                            map.put(field.getName() + " (" + ann.value() + ")", genListExample((Class) ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0]));
+                            map.put(field.getName() + " (" + ann.description() + ")", genListExample((Class) ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0]));
                         } else {
                             map.put(field.getName(), genListExample((Class) ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0]));
                         }
                     } else {
                         if (ann != null) {
-                            map.put(field.getName() + " (" + ann.value() + ")", genExample(field.getType(), false));
+                            map.put(field.getName() + " (" + ann.description() + ")", genExample(field.getType(), false));
                         } else {
                             map.put(field.getName(), genExample(field.getType(), false));
                         }
@@ -891,32 +865,15 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         return map;
     }
 
-    /**
-     * 按DO的名称创建Condition条件对象
-     *
-     * @param simpleNameOfDO DO类短名称
-     * @return 对应此DO的条件对象
-     */
-    private Condition initConditionBySimpleDOName(String simpleNameOfDO) {
-        Condition condition = null;
-        try {
-            condition = new Condition(Class.forName(ProjectConstant.MODEL_PACKAGE + "." + simpleNameOfDO));
-        } catch (ClassNotFoundException e) {
-            e.printStackTrace();
-        }
-        return condition;
-    }
-
-    private Condition getConditionFromConditionString(Class baseDOClass, String conditionString) {
-        Condition condition = new Condition(baseDOClass);
-        condition.createCriteria();
+    private QueryWrapper getConditionFromConditionString(Class baseDOClass, String conditionString) {
+        QueryWrapper condition = QueryWrapper.create();
         if (StringUtils.isNotBlank(conditionString)) {
-            condition.and().andCondition(getDBConditionString(conditionString));
+            condition.and(getDBConditionString(conditionString));
         }
         return condition;
     }
 
-    private Condition getConditionByFieldAndConditionString(Field field, String conditionString) {
+    private QueryWrapper getConditionByFieldAndConditionString(Field field, String conditionString) {
         RelationData annotation = field.getAnnotation(RelationData.class);
         if (annotation == null) {
             return null;
@@ -933,6 +890,65 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     private String getDBConditionString(String condition) {
         return CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, condition);
+    }
+
+    /**
+     * 逻辑删除的过滤条件: 未删除 = 标记为空或不为 true
+     *
+     * @return SQL 片段
+     */
+    private String logicDeleteCondition() {
+        return "(" + ProjectConstant.TOMSTONED_FIELD + " IS NULL OR " + ProjectConstant.TOMSTONED_FIELD + " = 0)";
+    }
+
+    /**
+     * 应用排序参数, 支持 "updated desc" / "name asc, created desc" 形式
+     *
+     * @param query   查询包装器
+     * @param orderBy 排序字符串
+     */
+    private void applyOrderBy(QueryWrapper query, String orderBy) {
+        if (StringUtils.isBlank(orderBy)) {
+            return;
+        }
+        for (String item : orderBy.split(",")) {
+            String[] pair = item.trim().split("\\s+");
+            if (pair.length == 0 || StringUtils.isBlank(pair[0])) {
+                continue;
+            }
+            String columnName = column(pair[0].trim());
+            boolean asc = pair.length < 2 || !"desc".equalsIgnoreCase(pair[1].trim());
+            query.orderBy(columnName, asc);
+        }
+    }
+
+    /**
+     * 小驼峰属性名转数据库列名
+     *
+     * @param javaFieldName java 属性名
+     * @return 数据库列名
+     */
+    private String column(String javaFieldName) {
+        return CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, javaFieldName);
+    }
+
+    /**
+     * 逗号分隔的 id 串转 id 列表
+     *
+     * @param ids 形如 "1,2,3" 的字符串
+     * @return id 列表
+     */
+    private List<String> splitIds(String ids) {
+        List<String> idList = new ArrayList<>();
+        if (StringUtils.isBlank(ids)) {
+            return idList;
+        }
+        for (String id : ids.split(",")) {
+            if (StringUtils.isNotBlank(id)) {
+                idList.add(id.trim());
+            }
+        }
+        return idList;
     }
 
     /**
@@ -957,7 +973,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      *
      * @param field             主实体中的关系数据属性
      * @param relationDataField 子实体中存储关系描述数据的属性
-     * @param realSlaveDOClass  真实的关系实体类型(包含Map<String,Object>的真正的Model类
+     * @param realSlaveDOClass  真实的关系实体类型(包含Map&lt;String,Object&gt;的真正的Model类
      * @param relationResults   数据库中查询出来的关系表数据结果
      * @param resultFromDB      数据库中查询出来的真正的子实体列表
      * @return 已经灌完关系数据的实体

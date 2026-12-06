@@ -19,13 +19,17 @@ import static com.redmount.template.core.ProjectConstant.*;
  */
 public class CodeGenerator {
     //JDBC配置，请修改为你项目的实际配置
-    private static final String JDBC_URL = "jdbc:mysql://192.144.231.168:3306/ssm?serverTimezone=GMT%2B8";
-    private static final String JDBC_USERNAME = "ssm";
-    private static final String JDBC_PASSWORD = "2wsx@WSX";
+    // 库地址、账号可通过 -Dgenerator.jdbc.url / -Dgenerator.jdbc.user / -Dgenerator.jdbc.password 覆盖
+    private static final String JDBC_URL = System.getProperty("generator.jdbc.url",
+            "jdbc:mysql://localhost:3306/ssm?serverTimezone=GMT%2B8");
+    private static final String JDBC_USERNAME = System.getProperty("generator.jdbc.user", "ssm");
+    private static final String JDBC_PASSWORD = System.getProperty("generator.jdbc.password", "2wsx@WSX");
     private static final String JDBC_DIVER_CLASS_NAME = "com.mysql.cj.jdbc.Driver";
 
-    private static final String PROJECT_PATH = System.getProperty("user.dir"); //项目在硬盘上的基础路径
-    private static final String TEMPLATE_FILE_PATH = PROJECT_PATH + "/src/test/resources/generator/template";//模板位置
+    // 项目在硬盘上的基础路径；-Dgenerator.project.path 可指向一个临时目录做"空跑"，
+    // 用来预览生成结果而不覆盖 src 下的真实文件
+    private static final String PROJECT_PATH = System.getProperty("generator.project.path", System.getProperty("user.dir"));
+    private static final String TEMPLATE_FILE_PATH = System.getProperty("user.dir") + "/src/test/resources/generator/template";//模板位置
 
     private static final String JAVA_PATH = "/src/main/java"; //java文件路径
     private static final String RESOURCES_PATH = "/src/main/resources";//资源文件路径
@@ -101,73 +105,73 @@ public class CodeGenerator {
         genController(tableName, modelName);
     }
 
+    /**
+     * 生成 Model 与 Mapper。
+     * <p>MyBatis Generator 2.0 起配置对象只提供 Builder、MyBatisGenerator 也不再直接 new，
+     * 这里整体改为 Builder 写法，回调与插件体系保持不变。</p>
+     */
     public static void genModelAndMapper(String tableName, String modelName, boolean isLogicDeletion) {
-        Context context = new Context(ModelType.FLAT);
-        context.setId("Potato");
-        context.setTargetRuntime("MyBatis3Simple");
-        context.addProperty(PropertyRegistry.CONTEXT_BEGINNING_DELIMITER, "`");
-        context.addProperty(PropertyRegistry.CONTEXT_ENDING_DELIMITER, "`");
+        String rootClass = isLogicDeletion
+                ? BASE_PACKAGE + ".core.BaseDOLogicDeletion"
+                : BASE_PACKAGE + ".core.BaseDO";
 
-        JDBCConnectionConfiguration jdbcConnectionConfiguration = new JDBCConnectionConfiguration();
-        jdbcConnectionConfiguration.setConnectionURL(JDBC_URL);
-        jdbcConnectionConfiguration.setUserId(JDBC_USERNAME);
-        jdbcConnectionConfiguration.setPassword(JDBC_PASSWORD);
-        jdbcConnectionConfiguration.setDriverClass(JDBC_DIVER_CLASS_NAME);
-        context.setJdbcConnectionConfiguration(jdbcConnectionConfiguration);
+        Context context = new Context.Builder()
+                .withId("Potato")
+                .withTargetRuntime("MyBatis3Simple")
+                .withDefaultModelType(ModelType.FLAT)
+                .withProperty(new Property(PropertyRegistry.CONTEXT_BEGINNING_DELIMITER, "`"))
+                .withProperty(new Property(PropertyRegistry.CONTEXT_ENDING_DELIMITER, "`"))
+                .withJdbcConnectionConfiguration(new JDBCConnectionConfiguration.Builder()
+                        .withDriverClass(JDBC_DIVER_CLASS_NAME)
+                        .withConnectionURL(JDBC_URL)
+                        .withUserId(JDBC_USERNAME)
+                        .withPassword(JDBC_PASSWORD)
+                        .build())
+                .withCommentGeneratorConfiguration(new CommentGeneratorConfiguration.Builder()
+                        .withConfigurationType(FlexCommentGenerator.class.getCanonicalName())
+                        .build())
+                .withPluginConfiguration(new PluginConfiguration.Builder()
+                        .withConfigurationType(ModelCommentGenerator.class.getCanonicalName())
+                        .build())
+                .withModelGeneratorConfiguration(new ModelGeneratorConfiguration.Builder()
+                        .withTargetProject(PROJECT_PATH + JAVA_PATH)
+                        .withTargetPackage(MODEL_PACKAGE)
+                        .withProperty(new Property("rootClass", rootClass))
+                        .build())
+                .withSqlMapGeneratorConfiguration(new SqlMapGeneratorConfiguration.Builder()
+                        .withTargetProject(PROJECT_PATH + RESOURCES_PATH)
+                        .withTargetPackage("mapper/base")
+                        .build())
+                .withClientGeneratorConfiguration(new ClientGeneratorConfiguration.Builder()
+                        .withTargetProject(PROJECT_PATH + JAVA_PATH)
+                        .withTargetPackage(MAPPER_PACKAGE)
+                        .withLegacyClientType(ClientGeneratorConfiguration.LegacyClientType.XML_MAPPER)
+                        .build())
+                .withTableConfiguration(new TableConfiguration.Builder()
+                        .withTableName(tableName)
+                        .withDomainObjectName(modelName)
+                        .withGeneratedKey(new GeneratedKey("pk", "MySql", true))
+                        .build())
+                .build();
 
-        PluginConfiguration pluginConfiguration = new PluginConfiguration();
-        pluginConfiguration.setConfigurationType(ModelCommentGenerator.class.getCanonicalName());
-        pluginConfiguration.addProperty("mappers", MAPPER_INTERFACE_REFERENCE);
-        context.addPluginConfiguration(pluginConfiguration);
-
-        JavaModelGeneratorConfiguration javaModelGeneratorConfiguration = new JavaModelGeneratorConfiguration();
-        javaModelGeneratorConfiguration.setTargetProject(PROJECT_PATH + JAVA_PATH);
-        javaModelGeneratorConfiguration.setTargetPackage(MODEL_PACKAGE);
-        if (isLogicDeletion) {
-            javaModelGeneratorConfiguration.addProperty("rootClass", BASE_PACKAGE + ".core.BaseDOLogicDeletion");
-        } else {
-            javaModelGeneratorConfiguration.addProperty("rootClass", BASE_PACKAGE + ".core.BaseDO");
-        }
-
-        context.setJavaModelGeneratorConfiguration(javaModelGeneratorConfiguration);
-
-        SqlMapGeneratorConfiguration sqlMapGeneratorConfiguration = new SqlMapGeneratorConfiguration();
-        sqlMapGeneratorConfiguration.setTargetProject(PROJECT_PATH + RESOURCES_PATH);
-        sqlMapGeneratorConfiguration.setTargetPackage("mapper/base");
-        context.setSqlMapGeneratorConfiguration(sqlMapGeneratorConfiguration);
-
-        JavaClientGeneratorConfiguration javaClientGeneratorConfiguration = new JavaClientGeneratorConfiguration();
-        javaClientGeneratorConfiguration.setTargetProject(PROJECT_PATH + JAVA_PATH);
-        javaClientGeneratorConfiguration.setTargetPackage(MAPPER_PACKAGE);
-        javaClientGeneratorConfiguration.setConfigurationType("XMLMAPPER");
-        context.setJavaClientGeneratorConfiguration(javaClientGeneratorConfiguration);
-
-        TableConfiguration tableConfiguration = new TableConfiguration(context);
-
-        tableConfiguration.setTableName(tableName);
-        if (StringUtils.isNotEmpty(modelName)) {
-            tableConfiguration.setDomainObjectName(modelName);
-//            tableConfiguration.addProperty("useActualColumnNames", "true");
-        }
-        tableConfiguration.setGeneratedKey(new GeneratedKey("pk", "Mysql", true, null));
-        context.addTableConfiguration(tableConfiguration);
-
-        List<String> warnings;
+        List<String> warnings = new ArrayList<>();
         MyBatisGenerator generator;
         try {
             Configuration config = new Configuration();
             config.addContext(context);
             config.validate();
 
-            boolean overwrite = true;
-            DefaultShellCallback callback = new DefaultShellCallback(overwrite);
-            warnings = new ArrayList<>();
-            generator = new MyBatisGenerator(config, callback, warnings);
-            generator.generate(null);
+            generator = new MyBatisGenerator.Builder()
+                    .withConfiguration(config)
+                    .withShellCallback(new DefaultShellCallback())
+                    .withOverwriteEnabled(true)
+                    .build();
+            warnings.addAll(generator.generateAndWrite());
         } catch (Exception e) {
             throw new RuntimeException("生成Model和Mapper失败", e);
         }
 
+        warnings.forEach(w -> System.out.println("  [warn] " + w));
         if (generator.getGeneratedJavaFiles().isEmpty() || generator.getGeneratedXmlFiles().isEmpty()) {
             throw new RuntimeException("生成Model和Mapper失败：" + warnings);
         }

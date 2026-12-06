@@ -5,14 +5,14 @@ import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.system.repo.SysServiceExceptionMapper;
 import lombok.Data;
 
-import javax.persistence.Table;
+import com.mybatisflex.annotation.Table;
 
 /**
  * @author 朱峰
  * @date 2018年11月19日
  */
 @Data
-@Table(name = "sys_service_exception")
+@Table("sys_service_exception")
 @RelationData(baseDOClass = SysServiceException.class, baseDOMapperClass = SysServiceExceptionMapper.class)
 public class SysServiceException extends BaseDO {
 

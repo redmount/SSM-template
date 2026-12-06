@@ -1,6 +1,6 @@
 package com.redmount.template.core;
 
-import com.github.pagehelper.PageInfo;
+
 import com.redmount.template.core.exception.ServiceException;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Value;
@@ -45,18 +45,18 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
      */
     @GetMapping
     @Override
-    public Result<PageInfo<T>> listAutomatic(@RequestParam(value = "keywords", defaultValue = "") String keywords,
+    public Result<PageResult<T>> listAutomatic(@RequestParam(value = "keywords", defaultValue = "") String keywords,
                                              @RequestParam(value = "condition", defaultValue = "") String condition,
                                              @RequestParam(value = "relations", defaultValue = "") String relations,
                                              @RequestParam(value = "orderBy", defaultValue = "updated desc") String orderBy,
                                              @RequestParam(value = "page", defaultValue = "1") int page,
                                              @RequestParam(value = "size", defaultValue = "10") int size) {
         initService();
-        PageInfo pageInfo = service.listAutomaticallyWithoutRelations(keywords, condition, relations, orderBy, page, size);
+        PageResult<T> pageResult = service.listAutomaticallyWithoutRelations(keywords, condition, relations, orderBy, page, size);
         if (StringUtils.isNotBlank(relations)) {
-            pageInfo = service.listAutomaticallyWithRelations(pageInfo, relations);
+            pageResult = service.listAutomaticallyWithRelations(pageResult, relations);
         }
-        return ResultGenerator.genSuccessResult(pageInfo);
+        return ResultGenerator.genSuccessResult(pageResult);
     }
 
     /**

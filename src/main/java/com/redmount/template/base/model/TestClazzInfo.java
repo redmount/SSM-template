@@ -1,31 +1,34 @@
 package com.redmount.template.base.model;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import com.redmount.template.base.repo.TestClazzInfoMapper;
 import com.redmount.template.core.BaseDO;
 import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.core.annotation.Validate;
-import io.swagger.annotations.ApiModel;
-import io.swagger.annotations.ApiModelProperty;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.io.Serializable;
-import javax.persistence.*;
+import com.mybatisflex.annotation.*;
 import lombok.Data;
 
 /**
  * @author Mybatis Generator
  */
-@Table(name = "test_clazz_info")
-@ApiModel("TestClazzInfo（班级信息扩展对象）")
+@Table("test_clazz_info")
+@Schema(description = "TestClazzInfo（班级信息扩展对象）")
 @Data
 @RelationData(baseDOClass = TestClazzInfo.class, baseDOMapperClass = TestClazzInfoMapper.class)
 public class TestClazzInfo extends BaseDO implements Serializable {
-    @Column(name = "clazz_pk")
-    @ApiModelProperty(value = "")
+    @Column("clazz_pk")
+    @Schema(description = "")
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String clazzPk;
 
-    @ApiModelProperty(value = "")
+    @Schema(description = "")
     private String introduction;
 
-    @ApiModelProperty(value = "")
+    @Schema(description = "")
     private String info;
 
     private static final long serialVersionUID = 1L;

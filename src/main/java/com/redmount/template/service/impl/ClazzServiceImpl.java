@@ -6,7 +6,7 @@ import com.redmount.template.repo.ClazzModelRepo;
 import com.redmount.template.service.ClazzService;
 import org.springframework.stereotype.Service;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 
 @Service
 public class ClazzServiceImpl extends AbstractModelService<ClazzModel> implements ClazzService {

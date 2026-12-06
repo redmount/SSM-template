@@ -12,10 +12,10 @@ import com.redmount.template.service.TestService;
 import com.redmount.template.util.JwtUtil;
 import com.redmount.template.util.UserUtil;
 import com.redmount.template.util.ValidateCodeModel;
-import io.swagger.annotations.Api;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.*;
 
-import javax.annotation.Resource;
+import jakarta.annotation.Resource;
 import java.util.Date;
 import java.util.UUID;
 
@@ -25,7 +25,7 @@ import java.util.UUID;
  */
 
 @RestController
-@Api(tags = "测试Controller")
+@Tag(name = "测试Controller")
 public class TestController {
 
     @Resource

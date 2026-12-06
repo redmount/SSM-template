@@ -6,12 +6,11 @@ spring:
     name: endpoint-test #为你的应用起个名字，该名字将注册到Eureka注册中心
   profiles:
     active: dev
-  mvc:
-    throw-exception-if-no-handler-found: true # 404 交给异常处理器处理
-  resources:
-    add-mappings: false
   datasource:
-    poolPreparedStatements: true
+    # 使用 Druid 连接池(由 druid-spring-boot-4-starter 提供)
+    type: com.alibaba.druid.pool.DruidDataSource
+    druid:
+      pool-prepared-statements: true
 
 token:
   key: YWJj
@@ -20,8 +19,9 @@ token:
 # logback配置
 debug: true
 logging:
-  path: /opt
-  file: /opt/stdout.log
+  file:
+    # Spring Boot 2.2 起 logging.path / logging.file 已合并为 logging.file.name
+    name: /opt/stdout.log
   level:
     root: INFO
     org:
@@ -29,6 +29,20 @@ logging:
         web: INFO
         boot:
           autoconfigure: ERROR
-mybatis:
+
+# MyBatis-Flex 设置(替代原先的 mybatis + PageHelper + tk.mybatis 配置)
+mybatis-flex:
+  # XML 位置与原先的 classpath:mapper/**/*.xml 保持一致
+  mapper-locations: classpath*:mapper/**/*.xml
   configuration:
     cache-enabled: true
+    map-underscore-to-camel-case: true
+
+# springdoc-openapi 设置(接口文档)
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: alpha

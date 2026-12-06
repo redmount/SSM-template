@@ -1,7 +1,6 @@
 import com.google.common.base.CaseFormat;
 import com.redmount.template.core.ProjectConstant;
 import com.redmount.template.util.ReflectUtil;
-import lombok.var;
 import model.ColumnComment;
 import model.TableComment;
 import org.apache.commons.io.FileUtils;
