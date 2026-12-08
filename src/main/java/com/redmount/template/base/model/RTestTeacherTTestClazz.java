@@ -10,14 +10,18 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.io.Serializable;
 import com.mybatisflex.annotation.*;
+import com.redmount.template.core.annotation.RelationedEntity;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 /**
  * @author Mybatis Generator
  */
 @Table("r_test_teacher_t_test_clazz")
 @Schema(description = "RTestTeacherTTestClazz（）")
+@RelationedEntity
 @Data
+@EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = RTestTeacherTTestClazz.class, baseDOMapperClass = RTestTeacherTTestClazzMapper.class)
 public class RTestTeacherTTestClazz extends BaseDO implements Serializable {
     @Column("teacher_pk")
@@ -31,15 +35,17 @@ public class RTestTeacherTTestClazz extends BaseDO implements Serializable {
     private String clazzPk;
 
     /**
-     * 中间表上没有这两列，属于业务侧的临时字段，标记忽略，避免出现在 SQL 的列清单里
-     * （tk.mybatis 时代没有 @Transient，这里补上 MyBatis-Flex 的等价写法）
+     * 中间表 r_test_teacher_t_test_clazz 上的 name 列：这里存任教学科（如「语文」）
      */
-    @Column(ignore = true)
-    @Schema(description = "")
-    private String course;
+    @Column("name")
+    @Schema(description = "任教学科")
+    private String name;
 
-    @Column(ignore = true)
-    @Schema(description = "")
+    /**
+     * 中间表上的 count 列：这里存该科目的周课时数
+     */
+    @Column("count")
+    @Schema(description = "周课时")
     private Integer count;
 
     private static final long serialVersionUID = 1L;

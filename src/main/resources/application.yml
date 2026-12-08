@@ -38,11 +38,18 @@ mybatis-flex:
     cache-enabled: true
     map-underscore-to-camel-case: true
 
-# springdoc-openapi 设置(接口文档)
+# springdoc-openapi 设置(负责生成 OpenAPI 描述)
 springdoc:
   api-docs:
     path: /v3/api-docs
-  swagger-ui:
-    path: /swagger-ui.html
-    tags-sorter: alpha
-    operations-sorter: alpha
+
+# 接口文档前端(Scalar 渲染), 浏览器访问 /scalar
+scalar:
+  enabled: true
+  path: /scalar
+  page-title: SSM-Template 接口文档
+  layout: modern
+  theme: default
+  persist-auth: false
+  # 内网项目关闭匿名遥测上报
+  telemetry: false

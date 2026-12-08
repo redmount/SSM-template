@@ -37,7 +37,7 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
      *
      * @param keywords  关键字
      * @param condition 条件(小驼峰形式,SQL子语句)
-     * @param relations 带的关系数据
+     * @param relations 带的关系数据(支持多层, 父级可省略: teachers.clazzes.adviser,students)
      * @param orderBy   排序(仅支持主表字段排序)
      * @param page      取第几页
      * @param size      每页第几条
@@ -52,7 +52,7 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
                                              @RequestParam(value = "page", defaultValue = "1") int page,
                                              @RequestParam(value = "size", defaultValue = "10") int size) {
         initService();
-        PageResult<T> pageResult = service.listAutomaticallyWithoutRelations(keywords, condition, relations, orderBy, page, size);
+        PageResult<T> pageResult = service.listAutomaticallyWithoutRelations(keywords, condition, orderBy, page, size);
         if (StringUtils.isNotBlank(relations)) {
             pageResult = service.listAutomaticallyWithRelations(pageResult, relations);
         }
@@ -132,9 +132,11 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
 
     @GetMapping("/count")
     @Override
-    public Result<Integer> getCountByCondition(@RequestParam("condition") String condition) {
+    @SuppressWarnings("unchecked")
+    public Result<Integer> getCountByCondition(@RequestParam(value = "condition", defaultValue = "") String condition) {
         initService();
-        return ResultGenerator.genSuccessResult(service.getCountByCondition(condition));
+        // 数量放在 count 字段里, data 不再复用(它的类型在各接口间不固定)
+        return ResultGenerator.genSuccessResult().setCount(service.getCountByCondition(condition));
     }
 
     private void initService() {

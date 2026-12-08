@@ -1,5 +1,6 @@
 package com.redmount.template.configurer;
 
+import com.redmount.template.core.ProjectConstant;
 import com.redmount.template.core.Result;
 import com.redmount.template.core.ResultCode;
 import com.redmount.template.core.exception.AuthorizationException;
@@ -11,6 +12,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.BadSqlGrammarException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.method.HandlerMethod;
@@ -22,13 +25,14 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 
 import java.io.IOException;
+import java.sql.SQLSyntaxErrorException;
 import java.util.List;
 
 /**
  * Spring MVC 配置
  * <p>
  * Spring Boot 4 下改为实现 {@link WebMvcConfigurer} 接口(而不是继承 WebMvcConfigurationSupport)，
- * 这样可以保留 Boot 对 MVC 的自动配置(包括 springdoc 的 swagger-ui 资源映射)。
+ * 这样可以保留 Boot 对 MVC 的自动配置(包括 springdoc / Scalar 的静态资源映射)。
  * JSON 转换器不再自行注册，直接使用 Boot 自动配置的 Jackson 3。
  *
  * @author 朱峰
@@ -61,12 +65,16 @@ public class WebMvcConfigurer implements org.springframework.web.servlet.config.
             Result result = new Result();
             if (e instanceof ServiceException serviceException) {
                 //业务失败的异常，如“账号或密码错误”
-                result.setCode(ResultCode.SERVICE_EXCEPTION)
+                //5xxxxx 号段是开发期错误, 对外按 500 返回; 其余业务异常仍是 412
+                result.setCode(isDeveloperError(serviceException)
+                                ? ResultCode.INTERNAL_SERVER_ERROR : ResultCode.SERVICE_EXCEPTION)
                         .setException(serviceException.getException())
                         .setData(null);
                 logger.info(JsonUtil.toJson(serviceException.getException()));
-                // 如果返回的业务异常有值,则在message里输入此值
-                if (serviceException.getException() != null) {
+                // 优先展示本次的具体原因, 没有再退回字典里的通用标题
+                if (serviceException.getDetail() != null) {
+                    result.setMessage(serviceException.getDetail());
+                } else if (serviceException.getException() != null) {
                     result.setMessage(serviceException.getException().getTitle());
                 } else {
                     result.setMessage("未知异常");
@@ -76,8 +84,25 @@ public class WebMvcConfigurer implements org.springframework.web.servlet.config.
                 result.setCode(ResultCode.UNAUTHORIZED).setMessage(e.getMessage());
             } else if (e instanceof NoHandlerFoundException || e instanceof NoResourceFoundException) {
                 result.setCode(ResultCode.NOT_FOUND).setMessage("接口 [" + request.getRequestURI() + "] 不存在");
+            } else if (e instanceof MethodArgumentTypeMismatchException mismatch) {
+                // 路径/查询参数类型不匹配(如 size=abc), 属于开发期错误 500003
+                String required = mismatch.getRequiredType() == null
+                        ? "目标类型" : mismatch.getRequiredType().getSimpleName();
+                fillDeveloperError(result, ProjectConstant.ERROR_CODE_ARGUMENT_TYPE,
+                        "参数 [" + mismatch.getName() + "] 的值 [" + mismatch.getValue()
+                                + "] 无法转换为 " + required);
+                logger.warn("参数类型不匹配", e);
+            } else if (isSqlSyntaxError(e)) {
+                // 列名/表名写错、order by 拼出了非法片段, 属于开发期错误 500001
+                fillDeveloperError(result, ProjectConstant.ERROR_CODE_SQL_SYNTAX, rootMessage(e));
+                logger.error("SQL 语法错误", e);
             } else if (e instanceof ServletException) {
-                result.setCode(ResultCode.FAIL).setMessage(e.getMessage()).setData(e.getStackTrace());
+                // 参数缺失/绑定失败之类的请求级异常(如 MissingServletRequestParameterException 继承了 ServletException),
+                // 属于调用方用错了接口, 返回 400。堆栈只在 dev 返回, 生产环境不外泄内部实现细节
+                result.setCode(ResultCode.FAIL).setMessage(e.getMessage());
+                if ("dev".equals(env)) {
+                    result.setData(e.getStackTrace());
+                }
             } else {
                 result.setCode(ResultCode.INTERNAL_SERVER_ERROR).setMessage("接口 [" + request.getRequestURI() + "] 内部错误：【" + e.getMessage() + "】，请联系管理员");
                 String message;
@@ -131,6 +156,74 @@ public class WebMvcConfigurer implements org.springframework.web.servlet.config.
     @Bean
     public AuthenticationInterceptor authenticationInterceptor() {
         return new AuthenticationInterceptor();
+    }
+
+    /**
+     * 是否是 5xxxxx 号段的开发期错误
+     *
+     * @param serviceException 业务异常
+     * @return true 表示错误码落在 500000 号段
+     */
+    private boolean isDeveloperError(ServiceException serviceException) {
+        return serviceException.getException() != null
+                && serviceException.getException().getCode() != null
+                && serviceException.getException().getCode() >= 500000;
+    }
+
+    /**
+     * 按开发期错误码填返回值
+     * <p>
+     * HTTP 状态固定为 500, 具体的 5xxxxx 业务码放在 exception.code 里 ——
+     * {@code response.setStatus()} 只接受 100~999, 六位数字放不进 HTTP 状态码。
+     *
+     * @param result 返回值
+     * @param code   5xxxxx 号段的错误码
+     * @param detail 具体原因
+     */
+    private void fillDeveloperError(Result result, int code, String detail) {
+        ServiceException serviceException = new ServiceException(code, detail);
+        result.setCode(ResultCode.INTERNAL_SERVER_ERROR)
+                .setException(serviceException.getException())
+                .setMessage(detail);
+    }
+
+    /**
+     * 判断异常链里是否有 SQL 语法错误
+     * <p>
+     * 加了事务之后, 数据库异常可能被包在 TransactionSystemException 之类的外层异常里,
+     * 所以要顺着 cause 往下找, 不能只看最外层类型。
+     *
+     * @param e 异常
+     * @return true 表示是 SQL 语法/列名类错误
+     */
+    private boolean isSqlSyntaxError(Throwable e) {
+        Throwable current = e;
+        for (int depth = 0; current != null && depth < 10; depth++) {
+            if (current instanceof BadSqlGrammarException
+                    || current instanceof SQLSyntaxErrorException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    /**
+     * 取异常链最内层的 message, 截断后作为给开发人员的提示
+     *
+     * @param e 异常
+     * @return 最内层的原因
+     */
+    private String rootMessage(Throwable e) {
+        Throwable current = e;
+        for (int depth = 0; current.getCause() != null && depth < 10; depth++) {
+            current = current.getCause();
+        }
+        String message = current.getMessage();
+        if (message == null) {
+            message = current.getClass().getName();
+        }
+        return message.length() > 300 ? message.substring(0, 300) + "..." : message;
     }
 
     private void responseResult(HttpServletResponse response, Result result) {

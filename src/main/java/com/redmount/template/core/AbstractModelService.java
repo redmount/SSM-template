@@ -1,10 +1,16 @@
 package com.redmount.template.core;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.base.CaseFormat;
+import com.mybatisflex.annotation.Column;
 import com.mybatisflex.core.paginate.Page;
 import com.mybatisflex.core.query.QueryWrapper;
+import com.mybatisflex.core.table.TableInfo;
+import com.mybatisflex.core.table.TableInfoFactory;
 import com.redmount.template.core.annotation.LogicDelete;
 import com.redmount.template.core.annotation.RelationData;
+import com.redmount.template.core.annotation.RelationedEntity;
 import com.redmount.template.core.annotation.Validate;
 import com.redmount.template.core.exception.ServiceException;
 import com.redmount.template.system.model.SysServiceException;
@@ -15,6 +21,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.exceptions.TooManyResultsException;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.ParameterizedType;
@@ -43,6 +50,14 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         } else {
             throw new RuntimeException(modelClass.getName() + "没有RelationData注解,不能使用ModeService");
         }
+        // 实体必须显式标记, 否则 equals 会退回 Lombok 默认的"逐字段比较",
+        // 与 BaseDO 定下的"主键相同即同一实体"不一致, 启动时直接拦下
+        if (!modelClass.isAnnotationPresent(RelationedEntity.class)) {
+            throw new RuntimeException(modelClass.getName() + "没有@RelationedEntity注解,不能使用ModelService");
+        }
+        if (!modelBaseDOClass.isAnnotationPresent(RelationedEntity.class)) {
+            throw new RuntimeException(modelBaseDOClass.getName() + "没有@RelationedEntity注解,不能使用ModelService");
+        }
     }
 
     /**
@@ -67,6 +82,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             return null;
         }
         T model = ReflectUtil.cloneObj(baseResult, modelClass);
+        initPresent(model);
         if (StringUtils.isBlank(relations)) {
             return model;
         }
@@ -82,27 +98,451 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public T getAutomaticallyWithModel(T model, String relations) {
-        List<String> relationList = ReflectUtil.getFieldList(modelClass, relations);
-        Field field;
-        for (String relationString : relationList) {
-            try {
-                field = modelClass.getDeclaredField(relationString);
-                RelationData fieldRelationDataAnnotation = field.getDeclaredAnnotation(RelationData.class);
-                if (fieldRelationDataAnnotation == null) {
+        if (model == null) {
+            return null;
+        }
+        initPresent(model);
+        if (StringUtils.isBlank(relations)) {
+            return model;
+        }
+        RelationSpec spec = RelationSpec.parse(relations);
+        if (spec.isEmpty()) {
+            return model;
+        }
+        loadRelations(Collections.singletonList(model), spec.roots());
+        return afterGetModel(model, relations);
+    }
+
+    /**
+     * 按关系树逐层装载关系数据(批量回填).
+     * <p>
+     * 与"一个实体发一次查询"的做法不同, 这里把这一层的所有父实体主键收集起来,
+     * 一次 {@code IN} 查完再在内存里按外键分发, 所以每层只产生固定条数的 SQL,
+     * 与父实体的数量无关.
+     * <p>
+     * relations 支持多层写法: {@code teachers.clazzes.adviser} —— 逐层深入, 父级自动带上.
+     *
+     * @param models 这一层的实体列表(同类型)
+     * @param nodes  这一层需要装载的关系节点
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void loadRelations(List<?> models, Collection<RelationSpec.Node> nodes) {
+        if (models == null || models.isEmpty() || nodes == null || nodes.isEmpty()) {
+            return;
+        }
+        // 同一层的实体类型是一致的(由上一层的属性泛型决定), 取第一个即可
+        Class<?> modelType = models.get(0).getClass();
+        for (RelationSpec.Node node : nodes) {
+            Field field = getRelationField(modelType, node.getName());
+            if (field == null) {
+                // 不是关系字段(或者关系描述数据容器), 与原逻辑一致, 直接忽略
+                continue;
+            }
+            RelationData fieldAnnotation = field.getAnnotation(RelationData.class);
+            if (fieldAnnotation.isOneToMany()) {
+                loadOneToManyRelationBatch(models, field, fieldAnnotation);
+            } else if (fieldAnnotation.isManyToMany()) {
+                loadManyToManyRelationBatch(models, field, fieldAnnotation);
+            } else {
+                loadOneToOneRelationBatch(models, field, fieldAnnotation);
+            }
+            // 不管这次查出来有没有值, 都算"查过", 一并记进 _present
+            markPresent(models, field.getName());
+            if (!node.hasChildren()) {
+                continue;
+            }
+            List<Object> children = new ArrayList<>();
+            for (Object model : models) {
+                Object value = ReflectUtil.getFieldValue(model, field.getName());
+                if (value instanceof List) {
+                    for (Object child : (List) value) {
+                        if (child != null) {
+                            children.add(child);
+                        }
+                    }
+                } else if (value != null) {
+                    children.add(value);
+                }
+            }
+            loadRelations(children, node.getChildren());
+        }
+    }
+
+    /**
+     * 批量装载一对多关系: 子表按 mainProperty 一次 IN 查出, 再按外键分发到各父实体
+     *
+     * @param models    父实体列表
+     * @param field     关系属性
+     * @param annotation 关系注解
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void loadOneToManyRelationBatch(List<?> models, Field field, RelationData annotation) {
+        String mainFieldName = annotation.mainProperty();
+        Class<?> elementType = getDeclaredElementType(field);
+        List<String> parentPks = collectPks(models);
+        Map<String, List<Object>> childrenByParent = new HashMap<>();
+        if (!parentPks.isEmpty()) {
+            mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
+            QueryWrapper query = QueryWrapper.create();
+            query.in(column(mainFieldName), parentPks);
+            if (elementType.isAnnotationPresent(LogicDelete.class)) {
+                query.and(logicDeleteCondition());
+            }
+            List children = mapper.selectListByQuery(query);
+            for (Object child : children) {
+                Object key = ReflectUtil.getFieldValue(child, mainFieldName);
+                if (key == null) {
                     continue;
                 }
-                if (fieldRelationDataAnnotation.isOneToMany()) {
-                    model = loadOneToManyRelation(model, field);
-                } else if (fieldRelationDataAnnotation.isManyToMany()) {
-                    model = loadManyToManyRelation(model, field);
-                } else {
-                    loadOneToOneRelation(model, field);
-                }
-            } catch (NoSuchFieldException e) {
-                e.printStackTrace();
+                childrenByParent.computeIfAbsent(key.toString(), k -> new ArrayList<>())
+                        .add(toDeclaredType(child, elementType));
             }
         }
-        return afterGetModel(model, relations);
+        for (Object model : models) {
+            String pk = ((BaseDO) model).getPk();
+            ReflectUtil.setFieldValue(model, field.getName(),
+                    childrenByParent.getOrDefault(pk, new ArrayList<>()));
+        }
+    }
+
+    /**
+     * 批量装载一对一关系.
+     * <p>
+     * 两种形态:
+     * <ul>
+     *     <li>主键在子表(mainProperty): 一次 IN 查子表, 按外键分发</li>
+     *     <li>外键在主表(foreignProperty): 收集父实体的外键值, 一次按主键 IN 查子表</li>
+     * </ul>
+     *
+     * @param models     父实体列表
+     * @param field      关系属性
+     * @param annotation 关系注解
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void loadOneToOneRelationBatch(List<?> models, Field field, RelationData annotation) {
+        Class<?> targetType = field.getType();
+        if (StringUtils.isNotBlank(annotation.mainProperty())) {
+            String mainFieldName = annotation.mainProperty();
+            List<String> parentPks = collectPks(models);
+            Map<String, Object> targetByParent = new HashMap<>();
+            if (!parentPks.isEmpty()) {
+                mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
+                QueryWrapper query = QueryWrapper.create();
+                query.in(column(mainFieldName), parentPks);
+                if (targetType.isAnnotationPresent(LogicDelete.class)) {
+                    query.and(logicDeleteCondition());
+                }
+                List targets = mapper.selectListByQuery(query);
+                for (Object target : targets) {
+                    Object key = ReflectUtil.getFieldValue(target, mainFieldName);
+                    if (key == null) {
+                        continue;
+                    }
+                    if (targetByParent.putIfAbsent(key.toString(), target) != null) {
+                        throw new TooManyResultsException("查询出的结果过多:表:"
+                                + annotation.baseDOClass() + ",字段:" + mainFieldName + ",值:" + key);
+                    }
+                }
+            }
+            for (Object model : models) {
+                Object target = targetByParent.get(((BaseDO) model).getPk());
+                ReflectUtil.setFieldValue(model, field.getName(),
+                        target == null ? null : toDeclaredType(target, targetType));
+            }
+        } else if (StringUtils.isNotBlank(annotation.foreignProperty())) {
+            String foreignFieldName = annotation.foreignProperty();
+            Set<String> targetPks = new LinkedHashSet<>();
+            for (Object model : models) {
+                Object fk = ReflectUtil.getFieldValue(model, foreignFieldName);
+                if (fk != null && StringUtils.isNotBlank(fk.toString())) {
+                    targetPks.add(fk.toString());
+                }
+            }
+            Map<String, Object> targetByPk = new HashMap<>();
+            if (!targetPks.isEmpty()) {
+                mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
+                QueryWrapper query = QueryWrapper.create();
+                query.in(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME), new ArrayList<>(targetPks));
+                if (targetType.isAnnotationPresent(LogicDelete.class)) {
+                    query.and(logicDeleteCondition());
+                }
+                List targets = mapper.selectListByQuery(query);
+                for (Object target : targets) {
+                    targetByPk.put(((BaseDO) target).getPk(), target);
+                }
+            }
+            for (Object model : models) {
+                Object fk = ReflectUtil.getFieldValue(model, foreignFieldName);
+                Object target = (fk == null || StringUtils.isBlank(fk.toString()))
+                        ? null : targetByPk.get(fk.toString());
+                ReflectUtil.setFieldValue(model, field.getName(),
+                        target == null ? null : toDeclaredType(target, targetType));
+            }
+        }
+    }
+
+    /**
+     * 批量装载多对多关系.
+     * <p>
+     * 两步查询: 中间表按 mainProperty 一次 IN 取出关系行, 目标表按主键一次 IN 取出实体,
+     * 最后在内存里按关系行把实体挂到各自的父实体上, 并把关系描述数据(如角色)灌进子实体.
+     *
+     * @param models     父实体列表
+     * @param field      关系属性
+     * @param annotation 关系注解
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void loadManyToManyRelationBatch(List<?> models, Field field, RelationData annotation) {
+        Class<?> elementType = getDeclaredElementType(field);
+        String mainFieldName = annotation.mainProperty();
+        String targetFieldName = annotation.foreignProperty();
+        List<String> parentPks = collectPks(models);
+        Map<String, List<Object>> relationsByParent = new HashMap<>();
+        Set<String> targetPks = new LinkedHashSet<>();
+        if (!parentPks.isEmpty()) {
+            mapper = initMapperByMapperClass(annotation.relationDOMapperClass());
+            QueryWrapper query = QueryWrapper.create();
+            query.in(column(mainFieldName), parentPks);
+            List relations = mapper.selectListByQuery(query);
+            for (Object relation : relations) {
+                Object parentKey = ReflectUtil.getFieldValue(relation, mainFieldName);
+                if (parentKey == null) {
+                    continue;
+                }
+                relationsByParent.computeIfAbsent(parentKey.toString(), k -> new ArrayList<>()).add(relation);
+                Object targetKey = ReflectUtil.getFieldValue(relation, targetFieldName);
+                if (targetKey != null) {
+                    targetPks.add(targetKey.toString());
+                }
+            }
+        }
+        Map<String, Object> targetByPk = new HashMap<>();
+        if (!targetPks.isEmpty()) {
+            mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
+            QueryWrapper query = QueryWrapper.create();
+            query.in(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME), new ArrayList<>(targetPks));
+            if (elementType.isAnnotationPresent(LogicDelete.class)) {
+                query.and(logicDeleteCondition());
+            }
+            List targets = mapper.selectListByQuery(query);
+            for (Object target : targets) {
+                targetByPk.put(((BaseDO) target).getPk(), target);
+            }
+        }
+        // 子实体上是否有"关系描述数据"容器(比如参与角色)
+        Field relationDataField = ReflectUtil.getRelationDataField(elementType, annotation.relationDOClass());
+        for (Object model : models) {
+            String pk = ((BaseDO) model).getPk();
+            List<Object> children = new ArrayList<>();
+            for (Object relation : relationsByParent.getOrDefault(pk, new ArrayList<>())) {
+                Object targetKey = ReflectUtil.getFieldValue(relation, targetFieldName);
+                if (targetKey == null) {
+                    continue;
+                }
+                Object target = targetByPk.get(targetKey.toString());
+                if (target == null) {
+                    continue;
+                }
+                // 同一个目标实体可能被多个父实体引用, 必须各自持有一份实例, 否则关系数据会互相覆盖
+                Object child;
+                if (relationDataField != null || !elementType.isInstance(target)) {
+                    child = ReflectUtil.cloneObj(target, elementType);
+                } else {
+                    child = target;
+                }
+                if (child == null) {
+                    continue;
+                }
+                initPresent(child);
+                if (relationDataField != null) {
+                    ((BaseDO) relation).setPk(null);
+                    initPresent(relation);
+                    ReflectUtil.setFieldValue(child, relationDataField.getName(), relation);
+                    markPresent(child, relationDataField.getName());
+                }
+                children.add(child);
+            }
+            ReflectUtil.setFieldValue(model, field.getName(), children);
+        }
+    }
+
+    /**
+     * 收集一批实体的主键(去重, 保持顺序)
+     *
+     * @param models 实体列表
+     * @return 主键列表, 没有主键的实体被忽略
+     */
+    private List<String> collectPks(List<?> models) {
+        Set<String> pks = new LinkedHashSet<>();
+        for (Object model : models) {
+            String pk = ((BaseDO) model).getPk();
+            if (StringUtils.isNotBlank(pk)) {
+                pks.add(pk);
+            }
+        }
+        return new ArrayList<>(pks);
+    }
+
+    /**
+     * 关系装载出来的可能是 DO, 而属性声明的是 Model 类型,
+     * 只有转成 Model 才能在它上面继续带更下一层的关系.
+     *
+     * @param value        数据库装载出来的对象
+     * @param declaredType 属性声明的类型
+     * @return 属性声明类型的实例
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private Object toDeclaredType(Object value, Class<?> declaredType) {
+        if (declaredType == null || declaredType.isInstance(value)) {
+            initPresent(value);
+            return value;
+        }
+        Object converted = ReflectUtil.cloneObj(value, (Class) declaredType);
+        Object result = converted == null ? value : converted;
+        initPresent(result);
+        return result;
+    }
+
+    /**
+     * 初始化实体的 {@code _present}: 这次从数据库里真实取出来的列.
+     * <p>
+     * 读取统一走 {@code select *}, 所以 DO 上的列都算取出来了; Model 自己加的、
+     * 不对应数据库列的属性(比如 {@code studentsCount})不算.
+     * <p>
+     * 已经初始化过的实体不再覆盖: 关系装载时会在列的基础上继续追加关系属性名.
+     *
+     * @param model 实体
+     */
+    private void initPresent(Object model) {
+        if (!(model instanceof BaseDO entity) || entity.getPresent() != null) {
+            return;
+        }
+        entity.setPresent(new ArrayList<>(columnsOf(entity.getClass())));
+    }
+
+    /**
+     * 把关系属性名记进一个实体的 {@code _present}.
+     * <p>
+     * 关系查过但是空的(比如这个班没有班主任)也要记: "查过, 是空"和"压根没查"是两件事,
+     * 前者回写时可以表示"置空", 后者只是"没动".
+     *
+     * @param model     实体
+     * @param fieldName 关系属性名
+     */
+    private void markPresent(Object model, String fieldName) {
+        if (!(model instanceof BaseDO entity)) {
+            return;
+        }
+        List<String> present = entity.getPresent();
+        if (present == null) {
+            present = new ArrayList<>(columnsOf(entity.getClass()));
+            entity.setPresent(present);
+        }
+        if (!present.contains(fieldName)) {
+            present.add(fieldName);
+        }
+    }
+
+    /**
+     * 批量把关系属性名记进实体的 {@code _present}
+     *
+     * @param models    实体列表
+     * @param fieldName 关系属性名
+     */
+    private void markPresent(List<?> models, String fieldName) {
+        if (models == null) {
+            return;
+        }
+        for (Object model : models) {
+            markPresent(model, fieldName);
+        }
+    }
+
+    /**
+     * 取实体对应的数据库列(属性名).
+     * <p>
+     * 排除三类:
+     * <ul>
+     *     <li>静态/瞬态属性(由 {@code ReflectUtil.getFieldList} 过滤)</li>
+     *     <li>{@code @Column(ignore = true)} 的属性, 比如 {@code present} 自己</li>
+     *     <li>{@code @JsonIgnore} 的属性, 比如 created/updated——确实查了, 但输出里看不见,
+     *         列进去只会让前端困惑</li>
+     *     <li>{@code @JsonProperty(access = WRITE_ONLY)} 的属性, 比如 {@code adviserPk}——
+     *         只用来写, 输出里由 {@code adviser} 关系代替</li>
+     * </ul>
+     *
+     * @param clazz Model 或 DO 的类型
+     * @return 列属性名, pk 在最前面
+     */
+    private List<String> columnsOf(Class<?> clazz) {
+        Class<?> doClass = clazz;
+        RelationData annotation = clazz.getAnnotation(RelationData.class);
+        if (annotation != null) {
+            doClass = annotation.baseDOClass();
+        }
+        List<String> names = new ArrayList<>();
+        List<Field> fields = ReflectUtil.getFieldList(doClass);
+        if (fields == null) {
+            return names;
+        }
+        for (Field field : fields) {
+            Column column = field.getAnnotation(Column.class);
+            if (column != null && column.ignore()) {
+                continue;
+            }
+            // 系统字段不进 _present: 它们由后端维护, 客户端指定也不生效
+            if (ProjectConstant.SYSTEM_FIELDS.contains(field.getName())) {
+                continue;
+            }
+            if (field.isAnnotationPresent(JsonIgnore.class)) {
+                continue;
+            }
+            JsonProperty jsonProperty = field.getAnnotation(JsonProperty.class);
+            if (jsonProperty != null && jsonProperty.access() == JsonProperty.Access.WRITE_ONLY) {
+                continue;
+            }
+            if (!names.contains(field.getName())) {
+                names.add(field.getName());
+            }
+        }
+        return names;
+    }
+
+    /**
+     * 取属性声明的泛型实际类型, 非泛型属性返回属性类型本身
+     */
+    private Class<?> getDeclaredElementType(Field field) {
+        if (field.getGenericType() instanceof ParameterizedType parameterizedType) {
+            java.lang.reflect.Type argument = parameterizedType.getActualTypeArguments()[0];
+            if (argument instanceof Class<?> clazz) {
+                return clazz;
+            }
+        }
+        return field.getType();
+    }
+
+    /**
+     * 在整个继承链上找带 {@link RelationData} 注解的属性
+     *
+     * @param clazz     实体类型
+     * @param fieldName 属性名
+     * @return 关系属性, 找不到返回 null
+     */
+    private Field getRelationField(Class<?> clazz, String fieldName) {
+        for (Class<?> current = clazz; current != null && current != Object.class; current = current.getSuperclass()) {
+            try {
+                Field field = current.getDeclaredField(fieldName);
+                RelationData annotation = field.getAnnotation(RelationData.class);
+                // isRelation 是"关系描述数据"容器, 由多对多装载时自动灌入, 不作为关系去查
+                if (annotation != null && !annotation.isRelation()) {
+                    return field;
+                }
+                return null;
+            } catch (NoSuchFieldException ignored) {
+                // 继续往父类找
+            }
+        }
+        return null;
     }
 
     /**
@@ -114,9 +554,18 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      */
     @Override
     public PageResult<T> listAutomaticallyWithRelations(PageResult<T> page, String relations) {
+        if (page == null || page.getList() == null || page.getList().isEmpty() || StringUtils.isBlank(relations)) {
+            return page;
+        }
+        RelationSpec spec = RelationSpec.parse(relations);
+        if (spec.isEmpty()) {
+            return page;
+        }
+        // 整页一次性装载: 每层只发固定条数的 SQL, 不再一页发 N 页查询
+        loadRelations(page.getList(), spec.roots());
         List<T> resultWithRelations = new ArrayList<>();
         for (T item : page.getList()) {
-            resultWithRelations.add(getAutomaticallyWithModel(item, relations));
+            resultWithRelations.add(afterGetModel(item, relations));
         }
         page.setList(resultWithRelations);
         return page;
@@ -127,12 +576,13 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      *
      * @param keywords  关键字
      * @param condition 条件
-     * @param relations 关系数据
      * @param orderBy   排序
      * @return 带排序和条件的数据实体列表
      */
     @Override
-    public PageResult<T> listAutomaticallyWithoutRelations(String keywords, String condition, String relations, String orderBy, int page, int size) {
+    public PageResult<T> listAutomaticallyWithoutRelations(String keywords, String condition, String orderBy, int page, int size) {
+        page = normalizePage(page);
+        size = normalizeSize(size);
         mapper = (Mapper) sqlSession.getMapper(modelAnnotation.baseDOMapperClass());
         QueryWrapper query = QueryWrapper.create();
         List<Field> fields = ReflectUtil.getKeywordsFields(modelClass);
@@ -151,69 +601,204 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             }
         }
         if (StringUtils.isNotBlank(condition)) {
-            query.and("(" + NameUtil.transToDBCondition(condition) + ")");
+            query.and("(" + resolveMainCondition(condition) + ")");
         }
         if (modelClass.isAnnotationPresent(LogicDelete.class)) {
             query.and(logicDeleteCondition());
         }
         applyOrderBy(query, orderBy);
         Page<Object> resultPage = mapper.paginate(page, size, query);
-        return PageResult.of(resultPage).map(item -> (T) ReflectUtil.cloneObj(item, modelClass));
+        return PageResult.of(resultPage).map(item -> {
+            T model = (T) ReflectUtil.cloneObj(item, modelClass);
+            initPresent(model);
+            return model;
+        });
     }
 
     /**
      * 自动保存
+     * <p>
+     * 写入范围以实体的 {@code _present} 为准:
+     * <ul>
+     *     <li>主键为空: 强制新增(主键由后端生成), 所有列按提交值写入, 未提交的列写 null, 忽略 {@code _present}</li>
+     *     <li>主键非空: 按主键更新, 只写 {@code _present} 里声明过的列;
+     *         列被声明但值为 null 时就是写 null;
+     *         记录不存在抛 500004, 没给 {@code _present} 抛 500005</li>
+     * </ul>
+     * 关系数据: 新增时全部处理; 更新时只看 {@code _present} 里出现过的关系名,
+     * 值为 null 表示不动, 空列表表示清空, 有值则整体重挂.
      *
-     * @param model 需要保存的数据,目前的限制是只保存表现层中的两层,带关系数据的,保存关系数据.再往下就不管了.
+     * @param model         需要保存的数据, 带关系数据的一起保存
+     * @param forceSaveNull 已废弃: 写入范围统一由 {@code _present} 决定, 保留参数仅为兼容接口
      * @return 保存之后的结果
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public T saveAutomatically(T model, boolean forceSaveNull) {
         validateModelToSave(model);
         if (!beforeSaveModel(model)) {
             return model;
         }
-        String mainPk = model.getPk();
-        List<Field> relationFields;
-        Object currentFieldValue;
-
         mapper = initMainMapper();
-        if (StringUtils.isBlank(mainPk)) {
-            mainPk = UUID.randomUUID().toString();
-            model.setPk(mainPk);
+        boolean isNew = StringUtils.isBlank(model.getPk());
+        if (isNew) {
+            model.setPk(UUID.randomUUID().toString());
             model.setCreated(new Date());
+            model.setUpdated(new Date());
             mapper.insert(model);
         } else {
-            if (forceSaveNull) {
-                // 全字段更新, 等同于原 updateByPrimaryKey
-                mapper.update(model, false);
-            } else {
-                // 忽略 null 字段更新, 等同于原 updateByPrimaryKeySelective
-                mapper.update(model, true);
-            }
+            updateByPresent(model);
         }
-        relationFields = ReflectUtil.getRelationFields(model);
+        List<Field> relationFields = ReflectUtil.getRelationFields(model);
         for (Field currentField : relationFields) {
-            currentFieldValue = ReflectUtil.getFieldValue(model, currentField.getName());
-            if (currentFieldValue == null) {
+            if (ReflectUtil.getFieldValue(model, currentField.getName()) == null) {
                 continue;
             }
             RelationData currentFieldRelationDataAnnotation = currentField.getAnnotation(RelationData.class);
-            if (currentFieldRelationDataAnnotation == null) {
+            if (currentFieldRelationDataAnnotation == null || currentFieldRelationDataAnnotation.isRelation()) {
                 continue;
             }
-            if (currentFieldRelationDataAnnotation.isOneToMany()) {
-                saveOneToManyRelation(model, currentField);
-            } else if (currentFieldRelationDataAnnotation.isManyToMany()) {
-                saveManyToManyRelation(model, currentField);
-            } else {
-                saveOneToOneRelation(model, currentField);
+            // 更新时只处理 _present 里声明过的关系, 新增时全部处理
+            if (!isNew && !hasPresent(model, currentField.getName())) {
+                continue;
             }
+            saveRelationDeep(model, currentField, !isNew, 0);
         }
         mapper = initMainMapper();
-        model.setUpdated(new Date());
-        mapper.update(model, true);
+        // 写操作返回的实体也带上 _present: 这次真正写进去的列 + 提交了值的关系属性
+        initPresent(model);
+        for (Field relationField : relationFields) {
+            if (ReflectUtil.getFieldValue(model, relationField.getName()) != null) {
+                markPresent(model, relationField.getName());
+            }
+        }
         return afterSaveModel(model);
+    }
+
+    /**
+     * 按 {@code _present} 更新主表一行
+     * <p>
+     * 校验顺序: 先看有没有声明写入范围(500005), 再看记录是否存在(500004),
+     * 最后才拼列. 只带关系不带列时不会生成 {@code UPDATE ... SET WHERE ...}.
+     *
+     * @param model 主实体(主键非空)
+     */
+    private void updateByPresent(BaseDO model) {
+        List<String> present = model.getPresent();
+        if (present == null || present.isEmpty()) {
+            throw new ServiceException(ProjectConstant.ERROR_CODE_PRESENT_REQUIRED,
+                    "更新请求需要提供 _present, 用于声明本次要写入的列");
+        }
+        Class<?> doClass = modelAnnotation.baseDOClass();
+        String tableName = TableInfoFactory.ofEntityClass(doClass).getTableName();
+        if (mapper.selectOneById(model.getPk()) == null) {
+            throw new ServiceException(ProjectConstant.ERROR_CODE_RELATION_NOT_FOUND,
+                    "记录 " + model.getPk() + " 在 " + tableName + " 中不存在, 无法更新");
+        }
+        Map<String, Object> values = columnsToWrite(model, doClass, present);
+        if (values.isEmpty()) {
+            return;
+        }
+        mapper.updateColumns(tableName, toItems(values), model.getPk());
+    }
+
+    /**
+     * 组装"要写哪些列, 各写什么值"
+     * <p>
+     * {@code present} 为 null 表示"把所有可写列写成 null"(一对一传空对象时的清空语义);
+     * 系统字段(pk/created/updated/deleted)永远不写入; 关系属性与 Model 独有的计算属性
+     * 在目标表里找不到同名列, 自然被跳过.
+     *
+     * @param source  源对象(Model 或 DO)
+     * @param doClass 目标表 DO
+     * @param present 允许写入的属性名, null 表示全列置 null
+     * @return 列名(下划线)到值的映射
+     */
+    private Map<String, Object> columnsToWrite(Object source, Class<?> doClass, List<String> present) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        if (present == null) {
+            for (String name : columnsOf(doClass)) {
+                if (ProjectConstant.SYSTEM_FIELDS.contains(name)) {
+                    continue;
+                }
+                values.put(column(name), null);
+            }
+            return values;
+        }
+        for (String name : present) {
+            if (ProjectConstant.SYSTEM_FIELDS.contains(name)) {
+                continue;
+            }
+            if (findField(doClass, name) == null) {
+                continue;
+            }
+            // 直接从源对象取: Model 可能重声明了父类属性(影子字段), 转成 DO 再取会拿到 null
+            values.put(column(name), readProperty(source, name));
+        }
+        return values;
+    }
+
+    /**
+     * 把"列名到值"的映射摊平成 {@code [{column, value}]} 列表
+     * <p>
+     * MyBatis 的 {@code #{values[col]}} 里 {@code col} 是 foreach 变量, 解析时取不到值,
+     * 会静默绑成 null. 改成列表后走标准属性访问 {@code #{it.value}}, 取值确定.
+     *
+     * @param values 列名(下划线)到值的映射
+     * @return 列/值对列表, 保持原顺序
+     */
+    private List<Map<String, Object>> toItems(Map<String, Object> values) {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map.Entry<String, Object> entry : values.entrySet()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("column", entry.getKey());
+            item.put("value", entry.getValue());
+            items.add(item);
+        }
+        return items;
+    }
+
+    /**
+     * 实体的 {@code _present} 里是否声明了某个属性
+     *
+     * @param model     实体
+     * @param fieldName 属性名
+     * @return 声明过则为 true
+     */
+    private boolean hasPresent(Object model, String fieldName) {
+        if (!(model instanceof BaseDO entity)) {
+            return false;
+        }
+        List<String> present = entity.getPresent();
+        return present != null && present.contains(fieldName);
+    }
+
+    /**
+     * 实体上是否至少有一个可写的列值(非 null, 非关系容器属性)
+     * <p>
+     * MyBatis-Flex 在没有任何可更新列时会拼出 {@code UPDATE t SET  WHERE pk = ?},
+     * 所以更新前先判断一下, 避免"只提交了关系数据"时抛 SQL 语法错误.
+     *
+     * @param model 实体
+     * @return true 表示至少有列需要写
+     */
+    private boolean hasColumnValue(Object model) {
+        for (Field field : ReflectUtil.getFieldList(model.getClass())) {
+            if (field.getAnnotation(RelationData.class) != null
+                    || ProjectConstant.PRIMARY_KEY_FIELD_NAME.equals(field.getName())) {
+                continue;
+            }
+            // _present 是只读标记, 不算"有列要写"
+            Column column = field.getAnnotation(Column.class);
+            if (column != null && column.ignore()) {
+                continue;
+            }
+            Object value = ReflectUtil.getFieldValue(model, field.getName());
+            if (value != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -223,6 +808,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 删除的条数
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public int delAutomaticallyByPk(String pk) {
         mapper = initMapperByMapperClass(modelAnnotation.baseDOMapperClass());
         if (modelClass.isAnnotationPresent(LogicDelete.class)) {
@@ -242,6 +828,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 删除的条数
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public int delByConditionAutomatically(String conditionString) {
         RelationData annotation = modelClass.getAnnotation(RelationData.class);
         if (annotation == null) {
@@ -250,7 +837,8 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
         QueryWrapper delCondition = QueryWrapper.create();
         if (StringUtils.isNotBlank(conditionString)) {
-            delCondition.and(getDBConditionString(conditionString));
+            // 与列表/计数共用同一套解析: 引号内内容不会被改写, 关联路径也能用
+            delCondition.and(resolveMainCondition(conditionString));
         }
         if (modelClass.isAnnotationPresent(LogicDelete.class)) {
             T model = null;
@@ -449,6 +1037,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 保存后的主实体
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public T saveOneToOneRelation(T model, Field field) {
         RelationData currentFieldRelationDataAnnotation = field.getAnnotation(RelationData.class);
         Object currentFieldValue = ReflectUtil.getFieldValue(model, field.getName());
@@ -495,21 +1084,14 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 保存后的主实体
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public T saveOneToManyRelation(T model, Field field) {
         List currentFieldValue = (List) ReflectUtil.getFieldValue(model, field.getName());
         RelationData currentFieldRelationDataAnnotation = field.getAnnotation(RelationData.class);
         String javaMainFieldName = currentFieldRelationDataAnnotation.mainProperty();
         mapper = initMapperByMapperClass(currentFieldRelationDataAnnotation.baseDOMapperClass());
-        QueryWrapper condition = QueryWrapper.create()
-                .eq(column(javaMainFieldName), model.getPk());
-        BaseDO childDOWithoutMainPk = null;
-        try {
-            childDOWithoutMainPk = (BaseDO) currentFieldRelationDataAnnotation.baseDOClass().getDeclaredConstructor().newInstance();
-        } catch (ReflectiveOperationException e) {
-            e.printStackTrace();
-        }
-        ReflectUtil.setFieldValue(childDOWithoutMainPk, javaMainFieldName, "");
-        mapper.updateByQuery(childDOWithoutMainPk, true, condition);
+        // 先把这批子项原来的归属清成 NULL, 再把列表里的子项重新挂上来
+        clearRelationReference(currentFieldRelationDataAnnotation.baseDOClass(), javaMainFieldName, model.getPk());
         assert currentFieldValue != null;
         for (Object currentItem : currentFieldValue) {
             if (!StringUtils.isBlank(((BaseDO) currentItem).getPk())) {
@@ -531,6 +1113,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * @return 保存后的主实体
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public T saveManyToManyRelation(T model, Field field) {
         String javaMainFieldName, javaTargetFieldName;
         RelationData currentFieldRelationDataAnnotation = field.getAnnotation(RelationData.class);
@@ -569,6 +1152,436 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             ((BaseDO) currentRelationDO).setPk(null);
         }
         return model;
+    }
+
+    /**
+     * 递归保存一个关系属性, 并继续往下保存子实体自己的关系数据
+     * <p>
+     * 是否处理某个关系由 {@code respectPresent} 决定: 已存在的实体只处理
+     * {@code _present} 里声明过的关系, 没声明的一律忽略; 新增的实体全部处理.
+     * 值本身为 null 一律不动, 空列表表示清空.
+     * <p>
+     * 不再用对象引用去重: 关系展开已经完全由 {@code _present} 决定, 前端回传的
+     * 对象图天然收敛; 这里只保留一个深度上限, 防止异常深的请求打爆栈.
+     *
+     * @param model          父实体
+     * @param field          关系属性
+     * @param respectPresent 是否只看 {@code _present} 声明过的属性(已存在的实体为 true)
+     * @param depth          当前层数
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void saveRelationDeep(Object model, Field field, boolean respectPresent, int depth) {
+        if (model == null || depth > ProjectConstant.MAX_RELATION_DEPTH) {
+            return;
+        }
+        if (respectPresent && !hasPresent(model, field.getName())) {
+            return;
+        }
+        RelationData annotation = field.getAnnotation(RelationData.class);
+        Object value = ReflectUtil.getFieldValue(model, field.getName());
+        if (annotation == null || value == null) {
+            return;
+        }
+        List<Object> children = new ArrayList<>();
+        if (annotation.isOneToMany() || annotation.isManyToMany()) {
+            if (value instanceof List) {
+                for (Object child : (List) value) {
+                    if (child != null) {
+                        children.add(child);
+                    }
+                }
+            }
+        } else {
+            children.add(value);
+        }
+        // 落库前先记下"进来时有没有主键": 新增的子实体会被回写主键, 之后就不能再靠 pk 判断了
+        List<Boolean> existedBefore = new ArrayList<>(children.size());
+        for (Object child : children) {
+            existedBefore.add(StringUtils.isNotBlank(pkOf(child)));
+        }
+        if (annotation.isManyToMany()) {
+            saveManyToManyDeep((BaseDO) model, annotation, children);
+        } else if (annotation.isOneToMany()) {
+            String foreignFieldName = annotation.mainProperty();
+            // 保持原有语义: 传进来的列表就是"这个父实体名下的全部子项",
+            // 所以先把旧的外键清掉, 再把列表里的挂上去(未列出的即被解除关系)
+            detachOneToMany((BaseDO) model, annotation);
+            for (Object child : children) {
+                persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
+                        foreignFieldName, (BaseDO) model, false, respectPresent);
+            }
+        } else {
+            if (StringUtils.isNotBlank(annotation.foreignProperty())) {
+                // 外键在主表: 先把对方存下来拿到 pk, 再回写自己的外键, 然后把自己刷回库里
+                Object child = children.get(0);
+                BaseDO persisted = persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
+                        null, null, false, false);
+                if (persisted != null) {
+                    ReflectUtil.setFieldValue(model, annotation.foreignProperty(), persisted.getPk());
+                    flushSelf((BaseDO) model, annotation.foreignProperty(), persisted.getPk());
+                }
+            } else if (StringUtils.isNotBlank(annotation.mainProperty())) {
+                for (Object child : children) {
+                    // 一对一且外键在子表: 没有主键时先按外键查已有记录, 查到就更新, 查不到才新增
+                    persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
+                            annotation.mainProperty(), (BaseDO) model, true, respectPresent);
+                }
+            }
+        }
+        // 继续往下: 子实体自己的关系数据
+        for (int i = 0; i < children.size(); i++) {
+            Object child = children.get(i);
+            boolean directlyExisted = existedBefore.get(i);
+            for (Field childField : ReflectUtil.getRelationFields(child)) {
+                RelationData childAnnotation = childField.getAnnotation(RelationData.class);
+                if (childAnnotation == null || childAnnotation.isRelation()) {
+                    continue;
+                }
+                if (ReflectUtil.getFieldValue(child, childField.getName()) == null) {
+                    continue;
+                }
+                saveRelationDeep(child, childField, directlyExisted, depth + 1);
+            }
+        }
+    }
+
+    /**
+     * 取对象的主键, 没有主键属性时返回 null
+     *
+     * @param obj 实体对象
+     * @return 主键字符串
+     */
+    private String pkOf(Object obj) {
+        if (obj == null) {
+            return null;
+        }
+        Object value = ReflectUtil.getFieldValue(obj, ProjectConstant.PRIMARY_KEY_FIELD_NAME);
+        return value == null ? null : value.toString();
+    }
+
+    /**
+     * 保存多对多关系(含无限层): 先清掉该父实体的中间表记录, 再按当前列表重建
+     *
+     * @param parent     父实体(已落库)
+     * @param annotation 关系注解
+     * @param children   关系目标实体列表
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void saveManyToManyDeep(BaseDO parent, RelationData annotation, List<Object> children) {
+        // 用局部变量握住中间表的 Mapper: persistChild 会把全局 mapper 换成目标表的 Mapper
+        Mapper relationMapper = initMapperByMapperClass(annotation.relationDOMapperClass());
+        relationMapper.deleteByQuery(QueryWrapper.create().eq(column(annotation.mainProperty()), parent.getPk()));
+        if (children.isEmpty()) {
+            return;
+        }
+        Class<?> targetClass = annotation.baseDOClass() == Object.class ? null : annotation.baseDOClass();
+        Field relationDataField = ReflectUtil.getRelationDataField(
+                children.get(0).getClass(), annotation.relationDOClass());
+        for (Object child : children) {
+            BaseDO target = persistChild(child, targetClass, annotation.baseDOMapperClass(), null, null, false, false);
+            if (target == null || StringUtils.isBlank(target.getPk())) {
+                continue;
+            }
+            Object relationDO;
+            if (relationDataField != null) {
+                relationDO = ReflectUtil.getFieldValue(child, relationDataField.getName());
+            } else {
+                try {
+                    relationDO = annotation.relationDOClass().getDeclaredConstructor().newInstance();
+                } catch (ReflectiveOperationException e) {
+                    throw new ServiceException("多对多关系数据初始化失败: " + annotation.relationDOClass().getName());
+                }
+            }
+            if (relationDO == null) {
+                continue;
+            }
+            BaseDO relationBaseDO = (BaseDO) relationDO;
+            relationBaseDO.setPk(UUID.randomUUID().toString());
+            ReflectUtil.setFieldValue(relationBaseDO, annotation.mainProperty(), parent.getPk());
+            ReflectUtil.setFieldValue(relationBaseDO, annotation.foreignProperty(), target.getPk());
+            relationBaseDO.setCreated(new Date());
+            relationBaseDO.setUpdated(new Date());
+            relationMapper.insert(relationBaseDO);
+            // 关系数据是临时载体, 用完把主键清掉, 避免下一次被当成已存在记录
+            relationBaseDO.setPk(null);
+        }
+    }
+
+    /**
+     * 解除一对多关系: 把子表里指向该父实体的外键清空
+     * <p>
+     * 与原来的 saveOneToManyRelation 行为一致——先清空再重挂,
+     * 这样"列表里没有的子项"就等于被移出了关系.
+     *
+     * @param parent     父实体
+     * @param annotation 关系注解
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void detachOneToMany(BaseDO parent, RelationData annotation) {
+        String foreignFieldName = annotation.mainProperty();
+        if (StringUtils.isBlank(foreignFieldName) || StringUtils.isBlank(parent.getPk())) {
+            return;
+        }
+        mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
+        clearRelationReference(annotation.baseDOClass(), foreignFieldName, parent.getPk());
+    }
+
+    /**
+     * 把子表里指向某个父实体的外键清成 SQL NULL
+     * <p>
+     * 不用"空实体 + ignoreNulls"的方式: {@code ignoreNulls = true} 会把要清空的这一列
+     * 一起跳过, 拼出 {@code UPDATE ... SET WHERE ...} 这种非法语句;
+     * 改成 {@code false} 又会把实体里所有 null 字段一并写入, 整行数据被清空。
+     * 所以这里显式 SET 该列为 NULL。
+     *
+     * @param doClass      子表对应的 DO 类型
+     * @param foreignField 外键属性名(驼峰)
+     * @param parentPk     父实体主键
+     */
+    private void clearRelationReference(Class<?> doClass, String foreignField, String parentPk) {
+        TableInfo tableInfo = TableInfoFactory.ofEntityClass(doClass);
+        mapper.clearReference(tableInfo.getTableName(), column(foreignField), parentPk);
+    }
+
+    /**
+     * 把关系外键写回主表自己那一行
+     * <p>
+     * 一对一(外键挂在主表上)的时候, 子实体要先存下来才能拿到 pk,
+     * 这时主表行已经落库了, 得再写一次把外键补上.
+     * 只写这一列, 不碰主表其余字段.
+     *
+     * @param model          主实体(Model 或 DO)
+     * @param foreignFieldName 外键属性名(驼峰)
+     * @param foreignPk      外键值
+     */
+    private void flushSelf(Object model, String foreignFieldName, String foreignPk) {
+        if (!(model instanceof BaseDO)) {
+            return;
+        }
+        RelationData annotation = model.getClass().getAnnotation(RelationData.class);
+        if (annotation == null || annotation.baseDOClass() == Object.class) {
+            return;
+        }
+        BaseDO rawModel = toDO(model, annotation.baseDOClass());
+        if (rawModel == null || StringUtils.isBlank(rawModel.getPk())) {
+            return;
+        }
+        Mapper parentMapper = initMapperByMapperClass(annotation.baseDOMapperClass());
+        String tableName = TableInfoFactory.ofEntityClass(annotation.baseDOClass()).getTableName();
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put(column(foreignFieldName), foreignPk);
+        parentMapper.updateColumns(tableName, toItems(values), rawModel.getPk());
+    }
+
+    /**
+     * 把 Model(或 DO) 复制成指定 DO 的新实例
+     * <p>
+     * 不用 {@code ReflectUtil.cloneObj}: 它遇到 Model 独有的属性(比如 studentsCount)
+     * 会因为目标 DO 上没有对应的 setter 而抛异常, 然后吞掉异常返回 null,
+     * 结果就是"看着成功, 其实一行没写". 这里只复制两边都有的同类型属性.
+     *
+     * @param source  源对象
+     * @param doClass 目标 DO 类
+     * @return 新的 DO 实例
+     */
+    private BaseDO toDO(Object source, Class<?> doClass) {
+        if (source == null || doClass == null) {
+            return null;
+        }
+        BaseDO target;
+        try {
+            target = (BaseDO) doClass.getDeclaredConstructor().newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new ServiceException("无法创建 " + doClass.getName() + " 实例");
+        }
+        // Model 里有为挂 @Keywords 而重声明父类属性(name)的情况: 派生类的字段先被复制,
+        // 父类的同名影子字段(值为 null)随后会把它覆盖掉, 所以每个目标字段只写第一次
+        Set<String> copied = new HashSet<>();
+        for (Field sourceField : ReflectUtil.getFieldList(source.getClass())) {
+            if (!copied.add(sourceField.getName())) {
+                continue;
+            }
+            // _present 是输出用的只读标记, 不参与落库
+            Column column = sourceField.getAnnotation(Column.class);
+            if (column != null && column.ignore()) {
+                continue;
+            }
+            Field targetField = findField(doClass, sourceField.getName());
+            if (targetField == null || !targetField.getType().isAssignableFrom(sourceField.getType())) {
+                // 目标表里没有这个属性, 或者类型对不上(比如 Model 上是 LocalDateTime, DO 上是 Date)
+                continue;
+            }
+            try {
+                sourceField.setAccessible(true);
+                targetField.setAccessible(true);
+                // 用 getter 取值: 子类可能重声明了父类属性, 直接读字段会拿到 null 的影子字段
+                targetField.set(target, readProperty(source, sourceField.getName()));
+            } catch (IllegalAccessException | SecurityException e) {
+                // 单个属性复制不了就跳过, 不影响整体落库
+            }
+        }
+        return target;
+    }
+
+    /**
+     * 读对象属性值: 优先走 getter, 取不到再退回字段反射
+     * <p>
+     * Model 常常重声明父类属性(比如为了挂 {@code @Keywords} 而重写 {@code name}),
+     * 这时直接读字段可能读到父类那个值为 null 的影子字段, getter 才是反序列化
+     * 真正写入的那一份.
+     *
+     * @param obj      源对象
+     * @param property 属性名
+     * @return 属性值
+     */
+    private Object readProperty(Object obj, String property) {
+        String suffix = property.substring(0, 1).toUpperCase() + property.substring(1);
+        for (String prefix : new String[]{"get", "is"}) {
+            try {
+                java.lang.reflect.Method getter = obj.getClass().getMethod(prefix + suffix);
+                return getter.invoke(obj);
+            } catch (NoSuchMethodException ignored) {
+                // 没有这个 getter, 换下一个前缀
+            } catch (Exception e) {
+                return null;
+            }
+        }
+        return ReflectUtil.getFieldValue(obj, property);
+    }
+
+    /**
+     * 沿继承链找属性
+     */
+    private Field findField(Class<?> clazz, String fieldName) {
+        for (Class<?> current = clazz; current != null && current != Object.class; current = current.getSuperclass()) {
+            try {
+                return current.getDeclaredField(fieldName);
+            } catch (NoSuchFieldException ignored) {
+                // 继续往父类找
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 落库单个子实体
+     * <p>
+     * 没有主键就是强制新增(主键由后端生成), 有主键就是更新:
+     * 更新前要求提供 {@code _present}(500005), 记录必须存在(500004), 只写声明过的列.
+     * <p>
+     * {@code lookupExisting} 用于"一对一且外键在子表"的场景: 没有主键时先按外键查一下,
+     * 查到就把传入的值写到那条已有记录上(此时 {@code _present} 为 null 表示清空所有可写列),
+     * 查不到才新增一条.
+     *
+     * @param source            子实体(Model 或 DO)
+     * @param baseDOClass       子实体对应的 DO 类
+     * @param baseDOMapperClass 子实体的 Mapper
+     * @param foreignFieldName  需要回写的父实体外键属性(可为空)
+     * @param parent            父实体(可为空)
+     * @param lookupExisting    无主键时是否先按外键查已有记录
+     * @param enforcePresent    带主键的子实体是否必须提供 {@code _present}(更新路径为 true, 新增路径为 false)
+     * @return 落库后的 DO 对象(含主键)
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private BaseDO persistChild(Object source, Class baseDOClass, Class baseDOMapperClass,
+                                String foreignFieldName, BaseDO parent,
+                                boolean lookupExisting, boolean enforcePresent) {
+        if (source == null || baseDOClass == null || baseDOMapperClass == null) {
+            return null;
+        }
+        BaseDO targetDO;
+        try {
+            targetDO = toDO(source, baseDOClass);
+        } catch (Exception e) {
+            throw new ServiceException("子实体转换失败: " + baseDOClass.getName() + " " + e.getMessage());
+        }
+        if (targetDO == null) {
+            return null;
+        }
+        mapper = initMapperByMapperClass(baseDOMapperClass);
+        String tableName = TableInfoFactory.ofEntityClass(baseDOClass).getTableName();
+        String sourcePk = targetDO.getPk();
+        boolean sourceHadPk = StringUtils.isNotBlank(sourcePk);
+        String pk = sourcePk;
+        boolean isNew = !sourceHadPk;
+        boolean matchedByForeign = false;
+        if (isNew && lookupExisting && StringUtils.isNotBlank(foreignFieldName) && parent != null) {
+            Object existing = mapper.selectOneByQuery(
+                    QueryWrapper.create().eq(column(foreignFieldName), parent.getPk()));
+            if (existing instanceof BaseDO existingDO && StringUtils.isNotBlank(existingDO.getPk())) {
+                pk = existingDO.getPk();
+                targetDO.setPk(pk);
+                isNew = false;
+                matchedByForeign = true;
+            }
+        }
+        if (isNew) {
+            pk = UUID.randomUUID().toString();
+            targetDO.setPk(pk);
+            targetDO.setCreated(new Date());
+            targetDO.setUpdated(new Date());
+            if (StringUtils.isNotBlank(foreignFieldName) && parent != null) {
+                ReflectUtil.setFieldValue(targetDO, foreignFieldName, parent.getPk());
+            }
+            mapper.insert(targetDO);
+        } else {
+            List<String> present = presentOf(source);
+            Map<String, Object> values;
+            if (sourceHadPk && !enforcePresent) {
+                // 新增路径下带主键的子实体只是"引用已有记录": 校验存在, 但不改它自己的列
+                if (mapper.selectOneById(pk) == null) {
+                    throw new ServiceException(ProjectConstant.ERROR_CODE_RELATION_NOT_FOUND,
+                            "子实体 " + pk + " 在 " + tableName + " 中不存在, 无法挂接");
+                }
+                values = new LinkedHashMap<>();
+            } else {
+                if (sourceHadPk) {
+                    // 客户端明确指定了主键: 必须说明要写哪些列, 且记录必须存在
+                    if (present == null || present.isEmpty()) {
+                        throw new ServiceException(ProjectConstant.ERROR_CODE_PRESENT_REQUIRED,
+                                "子实体 " + pk + " 的更新请求需要提供 _present, 用于声明本次要写入的列");
+                    }
+                    if (mapper.selectOneById(pk) == null) {
+                        throw new ServiceException(ProjectConstant.ERROR_CODE_RELATION_NOT_FOUND,
+                                "子实体 " + pk + " 在 " + tableName + " 中不存在, 无法更新");
+                    }
+                } else if (!matchedByForeign) {
+                    throw new ServiceException(ProjectConstant.ERROR_CODE_RELATION_NOT_FOUND,
+                            "子实体 " + pk + " 在 " + tableName + " 中不存在, 无法更新");
+                }
+                values = columnsToWrite(source, baseDOClass, present);
+            }
+            if (StringUtils.isNotBlank(foreignFieldName) && parent != null) {
+                // 外键由关系本身决定, 不受子实体 _present 影响
+                values.put(column(foreignFieldName), parent.getPk());
+            }
+            if (!values.isEmpty()) {
+                mapper.updateColumns(tableName, toItems(values), pk);
+                targetDO.setUpdated(new Date());
+            }
+        }
+        // 主键回写给调用方持有的对象, 前端和后继逻辑都能拿到
+        try {
+            ReflectUtil.setFieldValue(source, ProjectConstant.PRIMARY_KEY_FIELD_NAME, pk);
+        } catch (Exception ignored) {
+            // 源对象没有 pk 属性时忽略
+        }
+        if (source instanceof BaseDO sourceDO) {
+            sourceDO.setUpdated(targetDO.getUpdated());
+            // 返回给前端的数据也带上 _present, 和查询路径保持一致
+            initPresent(sourceDO);
+        }
+        return targetDO;
+    }
+
+    /**
+     * 取对象上的 {@code _present}, 没有则返回 null
+     *
+     * @param source 实体对象
+     * @return 声明的属性名列表
+     */
+    private List<String> presentOf(Object source) {
+        return source instanceof BaseDO entity ? entity.getPresent() : null;
     }
 
     /**
@@ -640,6 +1653,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public T save(T model) {
         mapper = initMainMapper();
         if (StringUtils.isBlank(model.getPk())) {
@@ -654,6 +1668,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public List<T> save(List<T> models) {
         mapper = initMainMapper();
         List<T> insertList = new ArrayList<>();
@@ -680,6 +1695,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean deleteById(String id) {
         mapper = initMainMapper();
         mapper.deleteById(id);
@@ -687,6 +1703,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean deleteByIds(String ids) {
         mapper = initMainMapper();
         mapper.deleteBatchByIds(splitIds(ids));
@@ -694,6 +1711,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public T update(T model) {
         mapper = initMainMapper();
         model.setUpdated(new Date());
@@ -732,6 +1750,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public int deleteByCondition(QueryWrapper condition) {
         mapper = initMainMapper();
         return mapper.deleteByQuery(condition);
@@ -739,7 +1758,11 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Override
     public int getCountByCondition(String conditionString) {
-        QueryWrapper condition = getConditionFromConditionString(this.modelBaseDOClass, conditionString);
+        QueryWrapper condition = QueryWrapper.create();
+        if (StringUtils.isNotBlank(conditionString)) {
+            // 和列表查询走同一套条件解析, 关联路径同样生效
+            condition.and(resolveMainCondition(conditionString));
+        }
         return getCountByCondition(condition);
     }
 
@@ -893,6 +1916,41 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     }
 
     /**
+     * 主表查询条件的统一入口: 先转下划线列名, 再把关联路径改写成 exists 子查询
+     * <p>
+     * 只有这样, "班主任姓李" 这类跨表的条件才能在查班级时生效.
+     *
+     * @param condition 前端传来的小驼峰条件
+     * @return 可直接拼进 SQL 的条件片段
+     */
+    private String resolveMainCondition(String condition) {
+        if (StringUtils.isBlank(condition)) {
+            return condition;
+        }
+        String dbCondition = NameUtil.transToDBCondition(condition);
+        return RelationConditionResolver.resolve(modelClass, dbCondition);
+    }
+
+    /**
+     * 分页参数兜底: 页码小于 1 按第 1 页处理
+     */
+    private int normalizePage(int page) {
+        return page < 1 ? 1 : page;
+    }
+
+    /**
+     * 分页参数兜底: 每页条数小于 1 用默认值, 超过 1000 按 1000 处理
+     * <p>
+     * 不兜底的话 {@code LIMIT} 会收到负数/0, 数据库直接报语法错误, 前端只能看到一个 500.
+     */
+    private int normalizeSize(int size) {
+        if (size < 1) {
+            return ProjectConstant.DEFAULT_PAGE_SIZE;
+        }
+        return Math.min(size, ProjectConstant.MAX_PAGE_SIZE);
+    }
+
+    /**
      * 逻辑删除的过滤条件: 未删除 = 标记为空或不为 true
      *
      * @return SQL 片段
@@ -903,6 +1961,10 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     /**
      * 应用排序参数, 支持 "updated desc" / "name asc, created desc" 形式
+     * <p>
+     * 排序字符串来自前端, 必须在这里就校验干净: 直接拼进 SQL 的 order by 是所有
+     * 注入面里最容易被忽略的一个。校验不通过时抛 500002(开发期错误),
+     * 而不是让它漏到数据库再变成 500001。
      *
      * @param query   查询包装器
      * @param orderBy 排序字符串
@@ -911,15 +1973,64 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         if (StringUtils.isBlank(orderBy)) {
             return;
         }
-        for (String item : orderBy.split(",")) {
-            String[] pair = item.trim().split("\\s+");
-            if (pair.length == 0 || StringUtils.isBlank(pair[0])) {
-                continue;
+        String[] items = orderBy.split(",");
+        if (items.length > ProjectConstant.MAX_ORDER_BY_ITEMS) {
+            throw orderByError("排序字段过多, 最多 " + ProjectConstant.MAX_ORDER_BY_ITEMS + " 个, 实际 " + items.length + " 个");
+        }
+        Set<String> allowed = orderableColumns();
+        for (String item : items) {
+            String trimmed = item.trim();
+            if (StringUtils.isBlank(trimmed)) {
+                throw orderByError("排序表达式中有空白项: [" + orderBy + "]");
             }
-            String columnName = column(pair[0].trim());
-            boolean asc = pair.length < 2 || !"desc".equalsIgnoreCase(pair[1].trim());
+            String[] pair = trimmed.split("\\s+");
+            if (pair.length > 2) {
+                throw orderByError("排序项格式应为 \"字段名\" 或 \"字段名 asc|desc\", 实际为 [" + trimmed + "]");
+            }
+            String field = pair[0].trim();
+            String columnName = column(field);
+            if (!allowed.contains(columnName)) {
+                throw orderByError("不支持的排序字段 [" + field + "], 可用字段: " + String.join(", ", allowed));
+            }
+            boolean asc = true;
+            if (pair.length == 2) {
+                String direction = pair[1].trim().toLowerCase();
+                if (!"asc".equals(direction) && !"desc".equals(direction)) {
+                    throw orderByError("排序方向只能是 asc 或 desc, 实际为 [" + pair[1] + "]");
+                }
+                asc = "asc".equals(direction);
+            }
             query.orderBy(columnName, asc);
         }
+    }
+
+    /**
+     * 可以被 order by 的列名(下划线形式)
+     * <p>
+     * 以主表的 DO 为准, 排除 {@code @Column(ignore = true)} 这类非真实列的字段。
+     *
+     * @return 列名集合
+     */
+    private Set<String> orderableColumns() {
+        Set<String> columns = new LinkedHashSet<>();
+        for (Field field : ReflectUtil.getFieldList(modelAnnotation.baseDOClass())) {
+            Column column = field.getAnnotation(Column.class);
+            if (column != null && column.ignore()) {
+                continue;
+            }
+            columns.add(column(field.getName()));
+        }
+        return columns;
+    }
+
+    /**
+     * 构造排序参数错误
+     *
+     * @param reason 具体原因
+     * @return 业务异常
+     */
+    private ServiceException orderByError(String reason) {
+        return new ServiceException(ProjectConstant.ERROR_CODE_ORDER_BY, reason);
     }
 
     /**

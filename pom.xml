@@ -92,10 +92,16 @@
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
         </dependency>
-        <!--接口文档: springdoc-openapi 3.x(Boot 4 对应版本), 同时也是 Swagger UI-->
+        <!--接口文档: springdoc-openapi 3.x(Boot 4 对应版本)负责生成 OpenAPI 文档 -->
+        <!---api: 只做生成, 不带前端; -scalar: Scalar 渲染层(替代 Swagger UI), 访问 /scalar -->
         <dependency>
             <groupId>org.springdoc</groupId>
-            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+            <version>${springdoc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-scalar</artifactId>
             <version>${springdoc.version}</version>
         </dependency>
         <!--代码生成器依赖 开始-->

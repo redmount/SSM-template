@@ -6,16 +6,18 @@ import com.redmount.template.core.annotation.Keywords;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.redmount.template.core.annotation.RelationedEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.util.List;
 
-@EqualsAndHashCode(callSuper = true)
-@Data // 引入Lombok,使代码更简洁
+@RelationedEntity
+@Data
+@EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestClazz.class, // 本类继承的DO类型
         baseDOMapperClass = TestClazzMapper.class) // 本类所使用的Mapper类
-@Schema(description = "班级实体") // Swagger注解
+@Schema(description = "班级实体") // OpenAPI 注解
 public class ClazzModel extends TestClazz {
     // 一对一关系,从表的主键记录在主表中
     // 班级知道自己的班主任是谁,但教师并不知道自己是哪个班的班主任
@@ -24,7 +26,7 @@ public class ClazzModel extends TestClazz {
             baseDOMapperClass = TestTeacherMapper.class, // 实际应该调用的Mapper类
             foreignProperty = "adviserPk")
     // 从表的pk对应字段,所谓从表,就是代表我当前正在写的这个属性所对应的表.我们现在写的是adviser属性,所以标识出Teacher的pk字段即为"FOREIGN"Property
-    @Schema(description = "班主任") // Swagger注解
+    @Schema(description = "班主任") // OpenAPI 注解
     private TeacherModel adviser; // 班主任属性
 
     // 一对一关系,主表的主键记录在从表中
@@ -41,8 +43,9 @@ public class ClazzModel extends TestClazz {
             baseDOMapperClass = TestStudentMapper.class, // 实际应该调用的Mapper类
             mainProperty = "clazzPk", // 在这个DO中,哪个属性代表本类的实体 // 在表结构中,每个学生都记录了自己属于哪个班级,字段为"clazz_pk",对应的Java属性名为"clazzPk"
             isOneToMany = true) // 一对多关系,会查询出多条对象
-    @Schema(description = "学生列表") // Swagger注解
-    private List<TestStudent> students; // 学生列表属性
+    @Schema(description = "学生列表") // OpenAPI 注解
+    // 声明成 StudentModel 而不是 TestStudent: 装载出来才会是 Model, 才能继续往下带 examRecords 等下一层关系
+    private List<StudentModel> students; // 学生列表属性
 
     // 多对多关系,通过中间关系表来描述与是否存在关系
     // 班级不知道自己有哪些老师,老师也不知道自己有哪些班级,但是中间表知道
@@ -53,7 +56,7 @@ public class ClazzModel extends TestClazz {
             relationDOMapperClass = RTestTeacherTTestClazzMapper.class, // 关系表对应的Mapper类
             foreignProperty = "teacherPk", // 从表的pk对应字段,所谓从表,就是代表我当前正在写的这个属性所对应的表.我们现在写的是List<TeacherModel> teachers属性,所以标识出Teacher的pk字段即为"FOREIGN"Property
             mainProperty = "clazzPk") // 主表的pk对应字段,所谓主表就是代表当前类的pk字段.我们现在正在写的是ClassModel,所以标识Class的pk的字段即为"MAIN"Property
-    @Schema(description = "教师列表") // Swagger注解
+    @Schema(description = "教师列表") // OpenAPI 注解
     private List<TeacherModel> teachers; // 教师列表属性
 
     // 关系描述数据
@@ -65,6 +68,15 @@ public class ClazzModel extends TestClazz {
             isRelation = true) // 表示是关系数据,此字段
     @Schema(description = "课程列表")
     private RTestTeacherTTestClazz courseCount; // 班级与教师描述数据
+
+    // 一对多关系,主表的主键记录在从表中
+    // 考试知道自己属于哪个班级,而班级不知道自己的考试都有哪些.
+    @RelationData(baseDOClass = TestExam.class, // 实际关联的DO的类型
+            baseDOMapperClass = TestExamMapper.class, // 实际应该调用的Mapper类
+            mainProperty = "clazzPk", // 考试表中记录本班主键的字段
+            isOneToMany = true) // 一对多关系,会查询出多条对象
+    @Schema(description = "考试列表")
+    private List<ExamModel> exams; // 该班级的考试列表属性
 
     // @Keywords注解的应用
     // @Keywords注解只能标注在String类型上,否在在查询时会报错

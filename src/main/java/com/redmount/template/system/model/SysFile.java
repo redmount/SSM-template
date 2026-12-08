@@ -5,7 +5,9 @@ import com.redmount.template.core.BaseDO;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.redmount.template.core.annotation.RelationedEntity;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Table;
@@ -16,7 +18,9 @@ import java.io.Serializable;
  */
 @Table("sys_file")
 @Schema(description = "SysFile（）")
+@RelationedEntity
 @Data
+@EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = SysFile.class, baseDOMapperClass = SysFileMapper.class)
 public class SysFile extends BaseDO implements Serializable {
     @Column("ori_file_name")

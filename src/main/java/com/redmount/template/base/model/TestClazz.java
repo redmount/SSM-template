@@ -10,14 +10,18 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.io.Serializable;
 import com.mybatisflex.annotation.*;
+import com.redmount.template.core.annotation.RelationedEntity;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 /**
  * @author Mybatis Generator
  */
 @Table("test_clazz")
 @Schema(description = "TestClazz（班级对象）")
+@RelationedEntity
 @Data
+@EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestClazz.class, baseDOMapperClass = TestClazzMapper.class)
 public class TestClazz extends BaseDO implements Serializable {
     /**

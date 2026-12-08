@@ -10,7 +10,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 /**
  * 启动类。
  * <p>
- * 接口文档由 springdoc-openapi 自动装配，无需再显式开启 Swagger/Knife4j；
+ * 接口文档由 springdoc-openapi 自动装配，无需显式开启任何文档开关；
  * Mapper 扫描由 mybatis-spring 的 @MapperScan 完成，替代原先的 tk.mybatis MapperScannerConfigurer。
  *
  * @author 朱峰

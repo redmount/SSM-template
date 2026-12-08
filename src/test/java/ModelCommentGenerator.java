@@ -28,8 +28,8 @@ public class ModelCommentGenerator extends PluginAdapter {
     private boolean implementSerializableInterface;
     // 字段生成枚举值
     private boolean modelFieldEnum;
-    // swagger注解(OpenAPI v3)
-    private boolean swaggerApiEnabled;
+    // OpenAPI 注解(OpenAPI v3)
+    private boolean openApiEnabled;
     // setter链式调用
     private boolean setterMethodChainEnabled;
     // lombok注解
@@ -40,7 +40,7 @@ public class ModelCommentGenerator extends PluginAdapter {
     public ModelCommentGenerator() {
         this.implementSerializableInterface = true;
         this.modelFieldEnum = false;
-        this.swaggerApiEnabled = true;
+        this.openApiEnabled = true;
         this.setterMethodChainEnabled = false;
         this.lombokEnabled = true;
         this.cacheMapper = true;
@@ -56,7 +56,7 @@ public class ModelCommentGenerator extends PluginAdapter {
         super.setProperties(properties);
         this.implementSerializableInterface = readBoolean("implementSerializableInteface", this.implementSerializableInterface);
         this.modelFieldEnum = readBoolean("modelFieldEnum", this.modelFieldEnum);
-        this.swaggerApiEnabled = readBoolean("swaggerApiEnabled", this.swaggerApiEnabled);
+        this.openApiEnabled = readBoolean("openApiEnabled", this.openApiEnabled);
         this.setterMethodChainEnabled = readBoolean("setterMethodChainEnabled", this.setterMethodChainEnabled);
         this.lombokEnabled = readBoolean("lombokEnabled", this.lombokEnabled);
         this.cacheMapper = readBoolean("cacheMapper", this.cacheMapper);
@@ -91,7 +91,7 @@ public class ModelCommentGenerator extends PluginAdapter {
         impSerializableInterface(topLevelClass, introspectedTable);
         addFieldEnum(topLevelClass, introspectedTable);
         addClassComment(topLevelClass);
-        swaggerApiAnnotation(topLevelClass, introspectedTable);
+        openApiAnnotation(topLevelClass, introspectedTable);
         addLombokAnnotation(topLevelClass);
         addTombstonedAnnotation(topLevelClass, introspectedTable);
         addRelationDataAnnotation(topLevelClass);
@@ -105,7 +105,7 @@ public class ModelCommentGenerator extends PluginAdapter {
         impSerializableInterface(topLevelClass, introspectedTable);
         addFieldEnum(topLevelClass, introspectedTable);
         addClassComment(topLevelClass);
-        swaggerApiAnnotation(topLevelClass, introspectedTable);
+        openApiAnnotation(topLevelClass, introspectedTable);
         return true;
     }
 
@@ -115,7 +115,7 @@ public class ModelCommentGenerator extends PluginAdapter {
         impSerializableInterface(topLevelClass, introspectedTable);
         addFieldEnum(topLevelClass, introspectedTable);
         addClassComment(topLevelClass);
-        swaggerApiAnnotation(topLevelClass, introspectedTable);
+        openApiAnnotation(topLevelClass, introspectedTable);
         return false;
     }
 
@@ -255,8 +255,8 @@ public class ModelCommentGenerator extends PluginAdapter {
     /**
      * 生成 springdoc(OpenAPI v3) 的实体注解，同时补 MyBatis-Flex 的 @Column
      */
-    private void swaggerApiAnnotation(TopLevelClass topLevelClass, IntrospectedTable introspectedTable) {
-        if (!this.swaggerApiEnabled) {
+    private void openApiAnnotation(TopLevelClass topLevelClass, IntrospectedTable introspectedTable) {
+        if (!this.openApiEnabled) {
             return;
         }
         String schemaType = "io.swagger.v3.oas.annotations.media.Schema";

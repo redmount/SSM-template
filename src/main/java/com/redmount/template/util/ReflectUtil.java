@@ -17,8 +17,10 @@ public class ReflectUtil {
         RelationData annotation;
         for (Field field : fields) {
             annotation = field.getAnnotation(RelationData.class);
-            if (annotation != null) {
-                if (annotation.isRelation() && annotation.relationDOClass().equals(baseDOClass)) {
+            if (annotation != null && annotation.isRelation()) {
+                // 关系描述数据容器既可以标 relationDOClass, 也可以标 baseDOClass, 两种写法都认
+                if (annotation.relationDOClass().equals(baseDOClass)
+                        || annotation.baseDOClass().equals(baseDOClass)) {
                     return field;
                 }
             }
@@ -108,7 +110,10 @@ public class ReflectUtil {
     public static boolean isWrapType(Field field) {
         String[] types = {"java.lang.Integer", "java.lang.Double", "java.lang.Float", "java.lang.Long",
                 "java.lang.Short", "java.lang.Byte", "java.lang.Boolean", "java.lang.Char", "java.lang.String", "int",
-                "double", "long", "short", "byte", "boolean", "char", "float", "java.util.Date", "java.math.BigDecimal"};
+                "double", "long", "short", "byte", "boolean", "char", "float", "java.util.Date", "java.math.BigDecimal",
+                // JDK 8 时间类型, 生成器会把 datetime 映射成 LocalDateTime, 不在这里补上会导致 DO→Model 拷贝时丢值
+                "java.time.LocalDate", "java.time.LocalTime", "java.time.LocalDateTime",
+                "java.time.Instant", "java.time.OffsetDateTime", "java.time.ZonedDateTime"};
         List<String> typeList = Arrays.asList(types);
         return typeList.contains(field.getType().getName());
     }

@@ -40,11 +40,10 @@ public interface ModelService<T> {
      *
      * @param keywords  关键字
      * @param condition 条件(小驼峰形式,SQL子语句)
-     * @param relations 关系数据
      * @param orderBy   排序
      * @return 带关系数据的排序的实体列表
      */
-    PageResult<T> listAutomaticallyWithoutRelations(String keywords, String condition, String relations, String orderBy, int page, int size);
+    PageResult<T> listAutomaticallyWithoutRelations(String keywords, String condition, String orderBy, int page, int size);
 
     /**
      * 自动保存

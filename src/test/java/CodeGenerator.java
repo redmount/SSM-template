@@ -46,10 +46,14 @@ public class CodeGenerator {
     public static void main(String[] args) {
         List<String> tableNames = new ArrayList<>();
         tableNames.add("r_test_teacher_t_test_clazz");
+        tableNames.add("r_test_exam_t_test_teacher");
         tableNames.add("sys_service_exception");
         tableNames.add("sys_file");
         tableNames.add("test_clazz");
         tableNames.add("test_clazz_info");
+        tableNames.add("test_exam");
+        tableNames.add("test_exam_item");
+        tableNames.add("test_exam_record");
         tableNames.add("test_student");
         tableNames.add("test_teacher");
         /// tableNames.add("sys_service_exception");
