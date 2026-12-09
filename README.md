@@ -166,7 +166,7 @@ public class ClazzModel extends TestClazz{}
 请求全参数
 ```
 Method: GET
-Path:   /class?page=1&size=10&keywords=班&condition=nickName like '%一班%'&relations=students,teachers,adviser&orderBy=nickName desc
+Path:   /clazz?page=1&size=10&keywords=班&condition=nickName like '%一班%'&relations=students,teachers,adviser&orderBy=nickName desc
 ```
 
 ```
@@ -178,12 +178,12 @@ Path:   /class?page=1&size=10&keywords=班&condition=nickName like '%一班%'&re
 可以指定relations参数,返回值将按照relations指定的属性名返回相应的数据.
 属性名为小驼峰风格,与Java代码中的属性名对应.
 仅能够返回实体中包含的属性,多余的属性忽略不计,也不会抛出异常.
-例如: /class?relations=students,teachers,adviser,project
+例如: /clazz?relations=students,teachers,adviser,project
 其中,project并不是class的属性,此属性将不会返回,也不会抛出异常.
 ```
 ```
 可以指定condition参数,此参数本质上是SQL语句的where子句,但使用的并不是字段名,而是Java实体中的属性(字段)名.
-例: /class?condition=nickName like '%一年%'
+例: /clazz?condition=nickName like '%一年%'
 限制: 
 1. 目前只支持单表的条件查询,暂不支持关系数据的条件.
     例如查询班级的时候,只能按照班级的属性进行筛选,并不能按照班级的班主任,学生,教师的属性进行查询.
@@ -192,11 +192,11 @@ Path:   /class?page=1&size=10&keywords=班&condition=nickName like '%一班%'&re
 ```
 可以指定keywords参数,并与实体定义配合,将实体中含有"@Keywords"注解的属性进行模糊匹配.
 "@Keywords"属性只能标记在String类型的属性上,否则会产生报错.
-例: /class?keywords=班
+例: /clazz?keywords=班
 ```
 ```
 可以指定orderBy参数,指定按照主表的那个属性进行排序
-例: /class?orderBy=nickName desc
+例: /clazz?orderBy=nickName desc
 ```
 ## 4.2. 根据pk查询单条实体
 与查询列表类似,区别仅在于没有page和size参数.返回的实体为单条实体.
@@ -207,7 +207,7 @@ Path:   /class?page=1&size=10&keywords=班&condition=nickName like '%一班%'&re
 也就是如果传入的值中包含null,则也会将数据库中的对应字段强制更改为null.
 ```
 Method: POST
-Path:   /class
+Path:   /clazz
 Body:   {}
 ```
 
@@ -219,7 +219,7 @@ Body:   {}
 也就是如果传入的值中包含null,则也会将数据库中的对应字段强制更改为null.
 ```
 Method: PUT
-Path:   /class
+Path:   /clazz
 Body:   {}
 ```
 
@@ -228,20 +228,20 @@ Body:   {}
 值为null的属性(无论是基础属性还是对象/列表属性)都会被忽略,保持数据库的原值.
 ```
 Method: PATCH
-Path:   /class/{pk}
+Path:   /clazz/{pk}
 Body:   {}
 ```
 ## 4.4. 删除实体
 1. 按pk删除
 ```
 Method: DELETE
-Path:   /class/{pk}
+Path:   /clazz/{pk}
 ```
 2. 按条件删除
 使用此接口时,condition为必填参数,并且不能为空字符串.否则会抛出异常.
 ```
 Method: DELETE
-Path:   /class?condition=nickName like '%一年%'
+Path:   /clazz?condition=nickName like '%一年%'
 ```
 
 # 5. 最佳实践
@@ -438,7 +438,7 @@ public class ClazzModel extends TestClazz {
 ## 6.2. *Controller.java
 ```java
 // Controller.java
-@RequestMapping("/class") // 此Controller对应的接口地址
+@RequestMapping("/clazz") // 此Controller对应的接口地址
 @RestController // 声明是Rest风格的Controller
 // 继承自抽象Controller,即具有抽象Controller提供的功能.
 // 自身的业务逻辑可在此文件中进行实现.
@@ -493,7 +493,7 @@ public class ClazzServiceImpl extends AbstractModelService<ClazzModel> implement
 请求
 ```
 Method: GET
-Path:   /class?relations=students,teachers,adviser
+Path:   /clazz?relations=students,teachers,adviser
 ```
 返回值
 ```json
@@ -625,7 +625,7 @@ Path:   /class?relations=students,teachers,adviser
 请求
 ```
 Method: GET
-Path:   /class/c1?relations=students,teachers,adviser
+Path:   /clazz/c1?relations=students,teachers,adviser
 ```
 返回值
 ```json
@@ -683,7 +683,7 @@ Path:   /class/c1?relations=students,teachers,adviser
 请求
 ```
 Method: DELETE
-Path:   /class/c1
+Path:   /clazz/c1
 ```
 返回值
 ```json
@@ -697,7 +697,7 @@ Path:   /class/c1
 请求
 ```
 Method: DELETE
-Path:   /class?condition=name like '&一班&'
+Path:   /clazz?condition=name like '&一班&'
 ```
 返回值
 ```json
@@ -711,7 +711,7 @@ Path:   /class?condition=name like '&一班&'
 请求
 ```
 Method: POST
-Path:   /class
+Path:   /clazz
 BODY:   {}
 ```
 返回值
@@ -729,7 +729,7 @@ BODY:   {}
 请求
 ```
 Method: PUT
-Path:   /class
+Path:   /clazz
 BODY:   {}
 ```
 返回值
@@ -747,7 +747,7 @@ null值不保存,无论是关系数据还是班级本身的属性,适用于对�
 请求
 ```
 Method: Patch
-Path:   /class/c1
+Path:   /clazz/c1
 BODY:   {}
 ```
 返回值
@@ -764,7 +764,7 @@ BODY:   {}
 请求
 ```
 Method: GET
-Path:   /class/schema
+Path:   /clazz/schema
 ```
 返回值
 ```json

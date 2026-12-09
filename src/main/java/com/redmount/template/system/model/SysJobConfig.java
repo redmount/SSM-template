@@ -1,7 +1,7 @@
 package com.redmount.template.system.model;
 
 import com.mybatisflex.annotation.Table;
-import com.redmount.template.core.BaseDO;
+import com.redmount.template.core.BaseDOLogicDeletion;
 import com.redmount.template.core.annotation.RelationedEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -18,6 +18,6 @@ import lombok.experimental.Accessors;
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @Accessors(chain = false)
-public class SysJobConfig extends BaseDO {
+public class SysJobConfig extends BaseDOLogicDeletion {
     private String name;
 }

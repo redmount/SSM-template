@@ -190,18 +190,13 @@ public interface ModelService<T> {
     T saveManyToManyRelation(T model, Field field);
 
     /**
-     * 持久化(忽略是否为新建对象)
-     *
-     * @param model 需要存储的实体,不用区分是否是新建
-     * @return 已保存的实体
-     */
-    T save(T model);
-
-    /**
      * 批量持久化
+     * <p>
+     * 写入语义是"整列覆盖": 主键为空的行按插入处理, 主键非空的行按全列更新处理。
+     * 与 {@link #saveAutomatically} 的 {@code _present} 语义不同, 这里不看 {@code _present}。
      *
      * @param models 需要存储的实体列表
-     * @return 已保存的实体列表
+     * @return 已保存的实体列表, 顺序与入参一致
      */
     List<T> save(List<T> models);
 
@@ -220,14 +215,6 @@ public interface ModelService<T> {
      * @return 是否删除成功, 不成功时会以异常的方式抛出
      */
     boolean deleteByIds(String ids);
-
-    /**
-     * 更新实体,内部以pk为更新的依据
-     *
-     * @param model 需要更新的实体模型
-     * @return 已更新的实体
-     */
-    T update(T model);
 
     /**
      * 通过pk查找实体
@@ -300,6 +287,41 @@ public interface ModelService<T> {
      * @return 带注释的实体模型
      */
     SortedMap getSchema();
+
+    /**
+     * 取本实体对应的单表 mapper
+     * <p>
+     * 调用方拿到后可以直接使用 MyBatis-Flex {@code BaseMapper} 的全部能力,
+     * 比如 {@code selectListByQuery}、{@code selectCountByQuery}、{@code update}、{@code insert}。
+     * <p>
+     * 注意: service 的泛型是 Model, 而 mapper 的泛型是 DO, 两者不是同一个类型参数,
+     * 所以返回值只能是 {@code Mapper<?>}, 调用方拿到的是 {@code List<?>}, 需要自己转换。
+     *
+     * @return 单表 mapper, 每次调用都向 sqlSession 现取, 不缓存
+     */
+    Mapper<?> getMapper();
+
+    /**
+     * 取本 service 管辖的 DO 类型
+     *
+     * @return DO 的 Class
+     */
+    Class<?> getBaseDOClass();
+
+    /**
+     * 关系装载时的取数入口
+     * <p>
+     * 当本实体被当作某个父实体的关系装载出来时, 框架不再直接调 Mapper,
+     * 而是调这个方法。子类可以覆写它来定制"作为子实体出现"时的行为:
+     * 补充派生字段、按父实体做权限过滤、脱敏、加缓存等。
+     * <p>
+     * 默认实现与 {@code findByCondition} 一致, 只是走本 service 自己的 mapper 查一次库。
+     *
+     * @param condition 由关系注解推导出的查询条件
+     * @param context   这次装载的调用现场
+     * @return 子实体列表
+     */
+    List<T> listForRelationLoad(QueryWrapper condition, RelationLoadContext context);
 
     /**
      * 自定义取数据的方法, 该方法会在挂完关系之后执行

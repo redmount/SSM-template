@@ -35,7 +35,7 @@ public interface Mapper<T> extends BaseMapper<T> {
      * @param parentPk      父实体主键
      * @return 受影响的行数
      */
-    @Update("update `${tableName}` set `${foreignColumn}` = null where `${foreignColumn}` = #{parentPk}")
+    @Update("update `${tableName}` set `${foreignColumn}` = null where `${foreignColumn}` = #{parentPk} and `deleted` = 0")
     int clearReference(@Param("tableName") String tableName,
                        @Param("foreignColumn") String foreignColumn,
                        @Param("parentPk") String parentPk);
@@ -59,7 +59,7 @@ public interface Mapper<T> extends BaseMapper<T> {
             "<foreach collection='items' item='it' separator=','>",
             "`${it.column}` = #{it.value,jdbcType=NULL}",
             "</foreach>",
-            ", `updated` = now() where `pk` = #{pk}",
+            ", `updated` = now() where `pk` = #{pk} and `deleted` = 0",
             "</script>"})
     int updateColumns(@Param("tableName") String tableName,
                       @Param("items") List<Map<String, Object>> items,

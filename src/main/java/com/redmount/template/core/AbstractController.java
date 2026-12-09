@@ -3,6 +3,7 @@ package com.redmount.template.core;
 
 import com.redmount.template.core.exception.ServiceException;
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 
@@ -16,7 +17,15 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @Value("${spring.profiles.active}")
     private String env;
 
-    protected ModelService service;
+    /**
+     * 本控制器对应的业务服务
+     * <p>
+     * 按泛型自动装配: 子类声明 {@code AbstractController<ClazzModel>}, Spring 就会去找
+     * {@code ModelService<ClazzModel>} 的实现, 所以子类既不用声明
+     * {@code @Autowired XxxService service}, 也不用在任何地方手工赋值.
+     */
+    @Autowired
+    protected ModelService<T> service;
 
     /**
      * 新增或修改资源
@@ -27,7 +36,6 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @PutMapping
     @Override
     public Result<T> saveAutomatic(@RequestBody T model) {
-        initService();
         return ResultGenerator.genSuccessResult((T) service.saveAutomatically(model, true));
     }
 
@@ -51,7 +59,6 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
                                              @RequestParam(value = "orderBy", defaultValue = "updated desc") String orderBy,
                                              @RequestParam(value = "page", defaultValue = "1") int page,
                                              @RequestParam(value = "size", defaultValue = "10") int size) {
-        initService();
         PageResult<T> pageResult = service.listAutomaticallyWithoutRelations(keywords, condition, orderBy, page, size);
         if (StringUtils.isNotBlank(relations)) {
             pageResult = service.listAutomaticallyWithRelations(pageResult, relations);
@@ -69,7 +76,6 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @GetMapping("/{pk}")
     @Override
     public Result<T> getAutomatic(@PathVariable String pk, @RequestParam(defaultValue = "") String relations) {
-        initService();
         return ResultGenerator.genSuccessResult((T) service.getAutomatically(pk, relations));
     }
 
@@ -82,7 +88,6 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @DeleteMapping("/{pk}")
     @Override
     public Result<Integer> delAutomatic(@PathVariable String pk) {
-        initService();
         return ResultGenerator.genSuccessResult(service.delAutomaticallyByPk(pk));
     }
 
@@ -96,9 +101,9 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @Override
     public Result<Integer> delByConditionAutomatic(@RequestParam("condition") String condition) {
         if (StringUtils.isBlank(condition)) {
-            throw new ServiceException(999902);
+            throw new ServiceException(ProjectConstant.ERROR_CODE_CONDITION_ILLEGAL,
+                    "条件删除必须提供 condition, 不接受无条件删除");
         }
-        initService();
         return ResultGenerator.genSuccessResult(service.delByConditionAutomatically(condition));
     }
 
@@ -111,7 +116,6 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @PostMapping
     @Override
     public Result<T> addAutomatic(@RequestBody T model) {
-        initService();
         model.setPk(null);
         return ResultGenerator.genSuccessResult((T) service.saveAutomatically(model, false));
     }
@@ -125,7 +129,6 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @PatchMapping("/{pk}")
     @Override
     public Result<T> modifyAutomatic(@PathVariable("pk") String pk, @RequestBody T model) {
-        initService();
         model.setPk(pk);
         return ResultGenerator.genSuccessResult((T) service.saveAutomatically(model, false));
     }
@@ -134,15 +137,8 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     @Override
     @SuppressWarnings("unchecked")
     public Result<Integer> getCountByCondition(@RequestParam(value = "condition", defaultValue = "") String condition) {
-        initService();
         // 数量放在 count 字段里, data 不再复用(它的类型在各接口间不固定)
         return ResultGenerator.genSuccessResult().setCount(service.getCountByCondition(condition));
-    }
-
-    private void initService() {
-        if (service == null) {
-            init();
-        }
     }
 
     /**
@@ -159,7 +155,6 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
                 e.printStackTrace();
             }
         }
-        initService();
         return ResultGenerator.genSuccessResult(service.getSchema());
     }
 }

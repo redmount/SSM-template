@@ -14,6 +14,9 @@ import com.redmount.template.core.annotation.Keywords;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.redmount.template.core.annotation.RelationedEntity;
+import com.redmount.template.service.ClazzService;
+import com.redmount.template.service.ExamRecordService;
+import com.redmount.template.service.TeacherService;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -39,16 +42,19 @@ import java.util.List;
 public class ExamModel extends TestExam {
 
     @RelationData(baseDOClass = TestClazz.class, baseDOMapperClass = TestClazzMapper.class,
+            baseServiceClass = ClazzService.class,
             foreignProperty = "clazzPk")
     @Schema(description = "所属班级")
     private ClazzModel clazz;
 
     @RelationData(baseDOClass = TestExamRecord.class, baseDOMapperClass = TestExamRecordMapper.class,
+            baseServiceClass = ExamRecordService.class,
             mainProperty = "examPk", isOneToMany = true)
     @Schema(description = "成绩记录列表")
     private List<ExamRecordModel> records;
 
     @RelationData(baseDOClass = TestTeacher.class, baseDOMapperClass = TestTeacherMapper.class,
+            baseServiceClass = TeacherService.class,
             isManyToMany = true,
             relationDOClass = RTestExamTTestTeacher.class,
             relationDOMapperClass = RTestExamTTestTeacherMapper.class,

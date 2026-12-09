@@ -3,7 +3,7 @@ package com.redmount.template.base.model;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import com.redmount.template.base.repo.RTestTeacherTTestClazzMapper;
-import com.redmount.template.core.BaseDO;
+import com.redmount.template.core.BaseDOLogicDeletion;
 import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.core.annotation.Validate;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -23,7 +23,7 @@ import lombok.EqualsAndHashCode;
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = RTestTeacherTTestClazz.class, baseDOMapperClass = RTestTeacherTTestClazzMapper.class)
-public class RTestTeacherTTestClazz extends BaseDO implements Serializable {
+public class RTestTeacherTTestClazz extends BaseDOLogicDeletion implements Serializable {
     @Column("teacher_pk")
     @Schema(description = "")
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)

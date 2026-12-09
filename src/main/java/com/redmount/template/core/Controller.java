@@ -95,9 +95,4 @@ public interface Controller<T> {
      */
     @Operation(summary = "取资源的全部可见结构")
     Result<SortedMap> getSchema();
-
-    /**
-     * 初始化(目前主要用于初始化service,使之不为空)
-     */
-    void init();
 }

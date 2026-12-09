@@ -14,6 +14,8 @@ import com.redmount.template.core.annotation.Keywords;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.redmount.template.core.annotation.RelationedEntity;
+import com.redmount.template.service.ClazzService;
+import com.redmount.template.service.ExamService;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -30,6 +32,7 @@ public class TeacherModel extends TestTeacher {
     private String name;
     @RelationData(baseDOClass = TestClazz.class,
             baseDOMapperClass = TestClazzMapper.class,
+            baseServiceClass = ClazzService.class,
             isManyToMany = true,
             relationDOClass = RTestTeacherTTestClazz.class,
             relationDOMapperClass = RTestTeacherTTestClazzMapper.class,
@@ -44,6 +47,7 @@ public class TeacherModel extends TestTeacher {
     // 多对多关系: 教师知道自己参加过哪些考试, 考试也知道有哪些教师参与, 中间表还记录了参与角色
     @RelationData(baseDOClass = TestExam.class,
             baseDOMapperClass = TestExamMapper.class,
+            baseServiceClass = ExamService.class,
             isManyToMany = true,
             relationDOClass = RTestExamTTestTeacher.class,
             relationDOMapperClass = RTestExamTTestTeacherMapper.class,

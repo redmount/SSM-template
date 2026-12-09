@@ -47,7 +47,7 @@
 12. **测试脚手架**：`Tester` 换成 JUnit 5（`@SpringBootTest`），`ModelCommentGenerator` 由 `tk.mybatis` 的 `MapperPlugin` 改为实现 MBG 的 `Plugin` 并输出 springdoc 注解，`lombok.var` 改为 Java 17 的 `var`。
 13. **`relations` 多层装载**：`core/RelationSpec` 把 `teachers.clazzes.adviser,students` 解析成关系树（只有 `.` 和 `,` 两种分隔符，父级自动带上，同前缀合并，括号写法已废弃）；`AbstractModelService` 按层做**批量回填**——每层把父实体主键收集起来一次 `IN` 查询，再在内存按外键分发，SQL 条数只与关系层数有关，与记录条数无关。**层数不设上限**，传几层带几层（唯一的终止条件是对象图本身不再有下层）。
 14. **关系属性声明成 Model**：`ClazzModel.students` 由 `List<TestStudent>` 改为 `List<StudentModel>`。装载结果是属性声明的类型，声明 DO 就无法继续往下带（DO 上没有关系字段）。
-15. **`condition` 支持跨表**：新增 `core/RelationConditionResolver`，把条件里的属性路径改写成逐层嵌套的 `exists` 子查询，例如 `/class?condition=adviser.name like '%李%'`（班主任姓李的班级）、`teachers.exams.name like '%期中%'`（任课老师参与过期中考试）。用 `exists` 而非 `join`，一对多不会把主表行撑成多行，分页与 `count` 不受影响。列表查询和 `/count` 走同一个入口 `resolveMainCondition`，语义一致。
+15. **`condition` 支持跨表**：新增 `core/RelationConditionResolver`，把条件里的属性路径改写成逐层嵌套的 `exists` 子查询，例如 `/clazz?condition=adviser.name like '%李%'`（班主任姓李的班级）、`teachers.exams.name like '%期中%'`（任课老师参与过期中考试）。用 `exists` 而非 `join`，一对多不会把主表行撑成多行，分页与 `count` 不受影响。列表查询和 `/count` 走同一个入口 `resolveMainCondition`，语义一致。
 16. **关系写入不限层数**：`saveAutomatically` 由"只存一层"改为递归保存（`saveRelationDeep` / `saveManyToManyDeep` / `persistChild`），用 `IdentityHashMap` 按对象引用防成环，除此之外不设深度上限。子实体没有 `pk` 即新增、有 `pk` 即更新；一对一外键挂在主表上时，先存子实体拿到 `pk`，再把主表行刷一遍（`flushSelf`）。
 17. **`ReflectUtil.cloneObj` 的坑（已绕开，未改原方法）**：它会遍历源对象的全部属性，Model 独有的属性（如 `studentsCount`）在目标 DO 上没有 setter 时抛 `NoSuchMethodException`，异常被吞掉后返回 `null`——表现为"接口 200 但一行没写"。框架内部 Model→DO 的转换改走 `AbstractModelService.toDO`：只复制两边都有的同类型属性。其它仍在使用 `cloneObj` 的地方（DO→Model）不受影响。
 18. **`toDO` 与影子字段**：`StudentModel`/`TeacherModel` 为挂 `@Keywords` 重声明了父类的 `name`，遍历时会先复制派生类的值、再被父类那个 `null` 影子字段覆盖，导致新增子实体时 `name` 落库为 `NULL`。`toDO` 现在按属性名去重，每个字段只写第一次。
@@ -72,7 +72,7 @@
     - Lombok 不允许把 `@Getter`/`@Setter`/`@ToString`/`@EqualsAndHashCode` 标注在注解类型上（编译直接失败），所以 `@RelationedEntity` 只能做标记，无法把三个注解打包进去；
     - `AbstractModelService` 构造时校验实体与 DO 都带该注解，漏标直接启动失败，不会出现某个实体悄悄退回默认 equals；
     - 新增 `EqualsSemanticsTest`（6 个用例）守护这条规则。
-31. **写操作的事务下沉到 `AbstractModelService` 的方法级**：先给 `ClazzServiceImpl` / `StudentServiceImpl` / `TeacherServiceImpl` 加的类级 `@Transactional` **对继承来的方法无效**——Spring 是按方法声明所在类查找注解的，`saveAutomatically` 声明在 `AbstractModelService`，类级注解挂在子类上找不到，实测「主表写成功、子表失败」不会回滚。现改为在 `AbstractModelService` 的 12 个写方法上逐一标 `@Transactional(rollbackFor = Exception.class)`。实测：`POST /class` 带超长学生名（>255）返回 500，主表无残留。
+31. **写操作的事务下沉到 `AbstractModelService` 的方法级**：先给 `ClazzServiceImpl` / `StudentServiceImpl` / `TeacherServiceImpl` 加的类级 `@Transactional` **对继承来的方法无效**——Spring 是按方法声明所在类查找注解的，`saveAutomatically` 声明在 `AbstractModelService`，类级注解挂在子类上找不到，实测「主表写成功、子表失败」不会回滚。现改为在 `AbstractModelService` 的 12 个写方法上逐一标 `@Transactional(rollbackFor = Exception.class)`。实测：`POST /clazz` 带超长学生名（>255）返回 500，主表无残留。
 32. **解除一对多关系时外键写 SQL NULL**：`AbstractModelService.detachOneToMany` 与 `saveOneToManyRelation` 原来用「空实体 + `updateByQuery(entity, true, ...)`」清外键。`ignoreNulls = true` 会把要清的那一列一起跳过，拼出空 SET 的非法 SQL；改成 `false` 又会把实体所有 null 字段写入、清空整行。现在改为 `Mapper.clearReference(table, column, parentPk)`，直接 `update 表 set 外键 = null where 外键 = ?`。表名/列名来自 `@Table` 与关系注解，不走用户输入。实测 SQL 为 `update test_student set clazz_pk = null where clazz_pk = ?`，库里 `clazz_pk` 变为 `NULL`。
 33. **`orderBy` 改为主动校验（500002）**：`applyOrderBy` 不再「拿到什么拼什么」，逐项校验——最多 8 项、格式只能是「字段名」或「字段名 asc|desc」、方向只认 `asc`/`desc`、字段名必须命中主表 DO 的列白名单（支持驼峰与下划线两种写法）。校验失败抛 `ServiceException(500002, 具体原因)`，不再等数据库报错。
 34. **500000 号段用于「开发期错误」**：`sys_service_exception` 新增 3 条——`500001` SQL 语法错误（`BadSqlGrammarException`，或 cause 链里有 `SQLSyntaxErrorException`）、`500002` 排序参数非法（主动校验抛出）、`500003` 参数类型不匹配（`MethodArgumentTypeMismatchException`）。`ExceptionDictionaryLoader` 启动时把全表读进 `ServiceException.ERROR_MAP`（实测加载 4 条），之后抛异常只写错误码。
@@ -94,7 +94,7 @@
 - `mvn clean package`：BUILD SUCCESS（main + test 全部编译通过）。
 - 启动：端口 18800，18.8 秒启动完成，Druid 连接本机 `ssm` 库正常，MyBatis-Flex 打印版本横幅。
 - `/testStudent?page=1&size=2` → 200，返回 `total:21`，`created/updated/clazzPk` 已正确隐藏。
-- `/class/c1?relations=students` → 200，一对多关系正常装载。
+- `/clazz/c1?relations=students` → 200，一对多关系正常装载。
 - `/student/count?condition=name like '%s%'` → 200（条件字符串走 `NameUtil.transToDBCondition` 转换）。
 - `PATCH /testStudent/s18`、`DELETE /testStudent/s18` → 200，`update(model,true)` / `deleteById` 生效。
 - `/v3/api-docs`、`/scalar` → 200（`/swagger-ui/**` 已随依赖移除，返回 404）。

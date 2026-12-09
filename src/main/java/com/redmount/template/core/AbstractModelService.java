@@ -5,10 +5,10 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.google.common.base.CaseFormat;
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.core.paginate.Page;
+import com.mybatisflex.core.row.Db;
 import com.mybatisflex.core.query.QueryWrapper;
 import com.mybatisflex.core.table.TableInfo;
 import com.mybatisflex.core.table.TableInfoFactory;
-import com.redmount.template.core.annotation.LogicDelete;
 import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.core.annotation.RelationedEntity;
 import com.redmount.template.core.annotation.Validate;
@@ -21,6 +21,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.ibatis.exceptions.TooManyResultsException;
 import org.apache.ibatis.session.SqlSession;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Field;
@@ -33,6 +34,12 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
 
     @Autowired
     private SqlSession sqlSession;
+
+    /**
+     * 用于按类型取关系目标实体的 service
+     */
+    @Autowired
+    private ApplicationContext applicationContext;
 
     /**
      * 当前泛型真实类型的Class
@@ -182,13 +189,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         List<String> parentPks = collectPks(models);
         Map<String, List<Object>> childrenByParent = new HashMap<>();
         if (!parentPks.isEmpty()) {
-            mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
             QueryWrapper query = QueryWrapper.create();
             query.in(column(mainFieldName), parentPks);
-            if (elementType.isAnnotationPresent(LogicDelete.class)) {
-                query.and(logicDeleteCondition());
-            }
-            List children = mapper.selectListByQuery(query);
+            List children = queryRelationTargets(query, annotation, models, field, parentPks);
             for (Object child : children) {
                 Object key = ReflectUtil.getFieldValue(child, mainFieldName);
                 if (key == null) {
@@ -226,13 +229,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             List<String> parentPks = collectPks(models);
             Map<String, Object> targetByParent = new HashMap<>();
             if (!parentPks.isEmpty()) {
-                mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
                 QueryWrapper query = QueryWrapper.create();
                 query.in(column(mainFieldName), parentPks);
-                if (targetType.isAnnotationPresent(LogicDelete.class)) {
-                    query.and(logicDeleteCondition());
-                }
-                List targets = mapper.selectListByQuery(query);
+                List targets = queryRelationTargets(query, annotation, models, field, parentPks);
                 for (Object target : targets) {
                     Object key = ReflectUtil.getFieldValue(target, mainFieldName);
                     if (key == null) {
@@ -260,13 +259,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             }
             Map<String, Object> targetByPk = new HashMap<>();
             if (!targetPks.isEmpty()) {
-                mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
                 QueryWrapper query = QueryWrapper.create();
                 query.in(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME), new ArrayList<>(targetPks));
-                if (targetType.isAnnotationPresent(LogicDelete.class)) {
-                    query.and(logicDeleteCondition());
-                }
-                List targets = mapper.selectListByQuery(query);
+                List targets = queryRelationTargets(query, annotation, models, field, new ArrayList<>(targetPks));
                 for (Object target : targets) {
                     targetByPk.put(((BaseDO) target).getPk(), target);
                 }
@@ -318,13 +313,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         }
         Map<String, Object> targetByPk = new HashMap<>();
         if (!targetPks.isEmpty()) {
-            mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
             QueryWrapper query = QueryWrapper.create();
             query.in(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME), new ArrayList<>(targetPks));
-            if (elementType.isAnnotationPresent(LogicDelete.class)) {
-                query.and(logicDeleteCondition());
-            }
-            List targets = mapper.selectListByQuery(query);
+            List targets = queryRelationTargets(query, annotation, models, field, new ArrayList<>(targetPks));
             for (Object target : targets) {
                 targetByPk.put(((BaseDO) target).getPk(), target);
             }
@@ -603,9 +594,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         if (StringUtils.isNotBlank(condition)) {
             query.and("(" + resolveMainCondition(condition) + ")");
         }
-        if (modelClass.isAnnotationPresent(LogicDelete.class)) {
-            query.and(logicDeleteCondition());
-        }
         applyOrderBy(query, orderBy);
         Page<Object> resultPage = mapper.paginate(page, size, query);
         return PageResult.of(resultPage).map(item -> {
@@ -811,13 +799,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Transactional(rollbackFor = Exception.class)
     public int delAutomaticallyByPk(String pk) {
         mapper = initMapperByMapperClass(modelAnnotation.baseDOMapperClass());
-        if (modelClass.isAnnotationPresent(LogicDelete.class)) {
-            BaseDOLogicDeletion example = new BaseDOLogicDeletion();
-            example.setDeleted(true);
-            example.setPk(pk);
-            Object obj = ReflectUtil.cloneObj(example, modelClass);
-            return mapper.update(obj, true);
-        }
+        // DO 继承 BaseDOLogicDeletion, deleteById 由 MyBatis-Flex 改写成 update ... set deleted = 1
         return mapper.deleteById(pk);
     }
 
@@ -830,27 +812,17 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int delByConditionAutomatically(String conditionString) {
+        // 空条件等于无条件, 会整表删除; 字段白名单挡掉来路不明的标识符
+        ConditionGuard.validateForDelete(conditionString, modelClass);
         RelationData annotation = modelClass.getAnnotation(RelationData.class);
         if (annotation == null) {
             throw new RuntimeException("没有找到" + modelClass.getName() + "对应的DO");
         }
         mapper = initMapperByMapperClass(annotation.baseDOMapperClass());
         QueryWrapper delCondition = QueryWrapper.create();
-        if (StringUtils.isNotBlank(conditionString)) {
-            // 与列表/计数共用同一套解析: 引号内内容不会被改写, 关联路径也能用
-            delCondition.and(resolveMainCondition(conditionString));
-        }
-        if (modelClass.isAnnotationPresent(LogicDelete.class)) {
-            T model = null;
-            try {
-                model = modelClass.getDeclaredConstructor().newInstance();
-            } catch (ReflectiveOperationException e) {
-                e.printStackTrace();
-            }
-            ReflectUtil.setFieldValue(model, ProjectConstant.TOMSTONED_FIELD, true);
-            return mapper.updateByQuery(model, true, delCondition);
-        }
-
+        // 与列表/计数共用同一套解析: 引号内内容不会被改写, 关联路径也能用
+        delCondition.and(resolveMainCondition(conditionString));
+        // 逻辑删除由 MyBatis-Flex 接管: deleteByQuery 会改写成 update ... set deleted = 1
         return mapper.deleteByQuery(delCondition);
     }
 
@@ -903,9 +875,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             if (condition == null) {
                 condition = QueryWrapper.create();
             }
-            if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-                condition.and(logicDeleteCondition());
-            }
             condition.and(column(javaMainFieldName) + " = ?", model.getPk());
             result = mapper.selectListByQuery(condition);
             if (((List) result).size() > 1) {
@@ -924,9 +893,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             }
             if (condition == null) {
                 condition = QueryWrapper.create();
-            }
-            if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-                condition.and(logicDeleteCondition());
             }
             condition.and(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME) + " = ?", pk);
             result = mapper.selectListByQuery(condition);
@@ -991,9 +957,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
             condition = QueryWrapper.create();
         }
         condition.and(column(javaMainFieldName) + " = ?", model.getPk());
-        if (field.getType().isAnnotationPresent(LogicDelete.class)) {
-            condition.and(logicDeleteCondition());
-        }
         Object result = mapper.selectListByQuery(condition);
         ReflectUtil.setFieldValue(model, field.getName(), result);
         return model;
@@ -1277,9 +1240,14 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         Class<?> targetClass = annotation.baseDOClass() == Object.class ? null : annotation.baseDOClass();
         Field relationDataField = ReflectUtil.getRelationDataField(
                 children.get(0).getClass(), annotation.relationDOClass());
+        Set<String> savedTargetPk = new HashSet<>();
         for (Object child : children) {
             BaseDO target = persistChild(child, targetClass, annotation.baseDOMapperClass(), null, null, false, false);
             if (target == null || StringUtils.isBlank(target.getPk())) {
+                continue;
+            }
+            // 数据库不再用唯一约束兜底, 同一个目标只挂一次
+            if (!savedTargetPk.add(target.getPk())) {
                 continue;
             }
             Object relationDO;
@@ -1293,7 +1261,12 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 }
             }
             if (relationDO == null) {
-                continue;
+                // 只传 pk 的引用场景不带关系描述数据, 这里自己造一条中间表记录
+                try {
+                    relationDO = annotation.relationDOClass().getDeclaredConstructor().newInstance();
+                } catch (ReflectiveOperationException e) {
+                    throw new ServiceException("多对多关系数据初始化失败: " + annotation.relationDOClass().getName());
+                }
             }
             BaseDO relationBaseDO = (BaseDO) relationDO;
             relationBaseDO.setPk(UUID.randomUUID().toString());
@@ -1619,9 +1592,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 e.printStackTrace();
             }
             assert realSlaveDOClass != null;
-            if (realSlaveDOClass.isAnnotationPresent(LogicDelete.class)) {
-                condition.and(logicDeleteCondition());
-            }
             mapper = initMapperByMapperClass(fieldRelationDataAnnotation.baseDOMapperClass());
 
             result = mapper.selectListByQuery(condition);
@@ -1632,6 +1602,97 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         }
         ReflectUtil.setFieldValue(model, field.getName(), result);
         return model;
+    }
+
+    /**
+     * 取本实体对应的单表 mapper
+     * <p>
+     * 每次调用都向 sqlSession 现取, 不缓存到实例字段 —— service 是单例,
+     * 任何缓存到字段上的 mapper 都会在并发请求之间互相覆盖。
+     *
+     * @return 单表 mapper
+     */
+    @Override
+    public Mapper<?> getMapper() {
+        return initMainMapper();
+    }
+
+    /**
+     * 取本 service 管辖的 DO 类型
+     *
+     * @return DO 的 Class
+     */
+    @Override
+    public Class<?> getBaseDOClass() {
+        return modelBaseDOClass;
+    }
+
+    /**
+     * 关系装载时的取数入口, 默认就是查一次自己这张表
+     * <p>
+     * 子类覆写它可以定制"作为子实体出现"时的行为, 上下文里带着
+     * 父实体类型、关系字段名和本次涉及的键集合。
+     *
+     * @param condition 由关系注解推导出的查询条件
+     * @param context   这次装载的调用现场
+     * @return 子实体列表
+     */
+    @Override
+    @SuppressWarnings("unchecked")
+    public List<T> listForRelationLoad(QueryWrapper condition, RelationLoadContext context) {
+        Mapper<?> m = initMainMapper();
+        List<T> result = new ArrayList<>();
+        for (Object row : m.selectListByQuery(condition)) {
+            // 统一转成 Model 类型, 让覆写者可以直接拿到业务模型设置派生字段
+            result.add((T) toDeclaredType(row, modelClass));
+        }
+        return result;
+    }
+
+    /**
+     * 按注解取目标实体的 service
+     *
+     * @param annotation 关系注解
+     * @return service 实例, 注解没指定时返回 null
+     */
+    private ModelService<?> resolveService(RelationData annotation) {
+        Class<? extends ModelService> serviceClass = annotation.baseServiceClass();
+        if (serviceClass == ModelService.class) {
+            return null;
+        }
+        ModelService<?> service = applicationContext.getBean(serviceClass);
+        Class<?> serviceDO = service.getBaseDOClass();
+        if (serviceDO != null && !serviceDO.equals(annotation.baseDOClass())) {
+            throw new IllegalStateException("关系注解配置不一致: service " + serviceClass.getSimpleName()
+                    + " 管辖 " + serviceDO.getSimpleName()
+                    + ", 但注解声明的 baseDOClass 是 " + annotation.baseDOClass().getSimpleName());
+        }
+        return service;
+    }
+
+    /**
+     * 关系装载的统一取数入口
+     * <p>
+     * 注解里指定了 service 就走 service 的 {@link ModelService#listForRelationLoad},
+     * 交给业务层决定怎么查; 没指定则保持原样, 直接调 mapper。
+     *
+     * @param query      查询条件
+     * @param annotation 关系注解
+     * @param models     父实体列表
+     * @param field      关系属性
+     * @param keys       本次实际查询的键集合
+     * @return 目标实体列表
+     */
+    @SuppressWarnings("rawtypes")
+    private List queryRelationTargets(QueryWrapper query, RelationData annotation,
+                                      List<?> models, Field field, List<String> keys) {
+        ModelService<?> service = resolveService(annotation);
+        if (service != null) {
+            Class<?> parentType = models.isEmpty() ? null : models.get(0).getClass();
+            return service.listForRelationLoad(query, new RelationLoadContext(parentType, field.getName(), keys));
+        }
+        Mapper<?> m = (Mapper<?>) initMapperByMapperClass(annotation.baseDOMapperClass());
+        return m.selectListByQuery(query);
     }
 
     /**
@@ -1652,46 +1713,46 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         return mainMap;
     }
 
+    /**
+     * 批量持久化
+     * <p>
+     * 写入语义是"整列覆盖": 主键为空的行插入, 主键非空的行全列更新。
+     * 不看 {@code _present} —— 那是 {@link #saveAutomatically} 的语义。
+     * <p>
+     * 拆成插入和更新两批下发, 避免逐条重取 mapper、逐条开事务。
+     *
+     * @param models 需要存储的实体列表
+     * @return 已保存的实体列表, 顺序与入参一致
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public T save(T model) {
-        mapper = initMainMapper();
-        if (StringUtils.isBlank(model.getPk())) {
-            model.setPk(UUID.randomUUID().toString());
-            model.setCreated(new Date());
-            mapper.insert(model);
-        } else {
-            model.setUpdated(new Date());
-            mapper.update(model, true);
-        }
-        return model;
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
+    @SuppressWarnings({"unchecked", "rawtypes"})
     public List<T> save(List<T> models) {
-        mapper = initMainMapper();
+        Mapper m = initMainMapper();
+        Date now = new Date();
         List<T> insertList = new ArrayList<>();
         List<T> updateList = new ArrayList<>();
         for (T item : models) {
-            item.setUpdated(new Date());
+            item.setUpdated(now);
             if (StringUtils.isBlank(item.getPk())) {
                 item.setPk(UUID.randomUUID().toString());
-                // todo:如果有逻辑删除时, 需要增加逻辑删除的默认值
+                item.setCreated(now);
                 insertList.add(item);
             } else {
                 updateList.add(item);
             }
         }
-        List<T> retList = new ArrayList<>();
-        for (T model : updateList) {
-            retList.add(this.save(model));
-        }
         if (!insertList.isEmpty()) {
-            mapper.insertBatch(insertList);
+            m.insertBatch(insertList);
         }
-        retList.addAll(insertList);
-        return retList;
+        if (!updateList.isEmpty()) {
+            // BaseMapper 没有批量更新方法, 用 Db 的批量执行器: 同一 SqlSession 里逐条下发,
+            // 语义与原来的 update(entity, true) 一致(忽略 null 列)
+            Db.executeBatch(updateList, Mapper.class, (mm, entity) -> mm.update(entity, true));
+        }
+        // 直接返回入参集合: 内部按"插入/更新"分流过, 另建结果集会打乱顺序;
+        // 且 pk/created/updated 已回写到同一批对象上
+        return models;
     }
 
     @Override
@@ -1708,15 +1769,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         mapper = initMainMapper();
         mapper.deleteBatchByIds(splitIds(ids));
         return true;
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public T update(T model) {
-        mapper = initMainMapper();
-        model.setUpdated(new Date());
-        mapper.update(model, true);
-        return model;
     }
 
     @Override
@@ -1950,14 +2002,6 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         return Math.min(size, ProjectConstant.MAX_PAGE_SIZE);
     }
 
-    /**
-     * 逻辑删除的过滤条件: 未删除 = 标记为空或不为 true
-     *
-     * @return SQL 片段
-     */
-    private String logicDeleteCondition() {
-        return "(" + ProjectConstant.TOMSTONED_FIELD + " IS NULL OR " + ProjectConstant.TOMSTONED_FIELD + " = 0)";
-    }
 
     /**
      * 应用排序参数, 支持 "updated desc" / "name asc, created desc" 形式
@@ -1965,6 +2009,9 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
      * 排序字符串来自前端, 必须在这里就校验干净: 直接拼进 SQL 的 order by 是所有
      * 注入面里最容易被忽略的一个。校验不通过时抛 500002(开发期错误),
      * 而不是让它漏到数据库再变成 500001。
+     * <p>
+     * 字段名接受属性名(驼峰)与列名(下划线)两种写法, 均被归一成真实列名后再拼接。
+     * 形如 {@code adviser.name} 的关系字段走标量子查询, 只允许一对一关系。
      *
      * @param query   查询包装器
      * @param orderBy 排序字符串
@@ -1977,7 +2024,7 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
         if (items.length > ProjectConstant.MAX_ORDER_BY_ITEMS) {
             throw orderByError("排序字段过多, 最多 " + ProjectConstant.MAX_ORDER_BY_ITEMS + " 个, 实际 " + items.length + " 个");
         }
-        Set<String> allowed = orderableColumns();
+        Map<String, String> allowed = orderableColumns();
         for (String item : items) {
             String trimmed = item.trim();
             if (StringUtils.isBlank(trimmed)) {
@@ -1988,39 +2035,74 @@ public abstract class AbstractModelService<T extends BaseDO> implements ModelSer
                 throw orderByError("排序项格式应为 \"字段名\" 或 \"字段名 asc|desc\", 实际为 [" + trimmed + "]");
             }
             String field = pair[0].trim();
-            String columnName = column(field);
-            if (!allowed.contains(columnName)) {
-                throw orderByError("不支持的排序字段 [" + field + "], 可用字段: " + String.join(", ", allowed));
-            }
             boolean asc = true;
             if (pair.length == 2) {
-                String direction = pair[1].trim().toLowerCase();
+                String direction = pair[1].trim().toLowerCase(Locale.ROOT);
                 if (!"asc".equals(direction) && !"desc".equals(direction)) {
                     throw orderByError("排序方向只能是 asc 或 desc, 实际为 [" + pair[1] + "]");
                 }
                 asc = "asc".equals(direction);
             }
-            query.orderBy(columnName, asc);
+            String columnName = resolveOrderColumn(field, allowed);
+            if (columnName != null) {
+                query.orderBy(columnName, asc);
+                continue;
+            }
+            // 关系排序: adviser.name -> 标量子查询。已在这里解析过路径与列, 故可视为安全片段
+            String relationExpression = RelationConditionResolver.buildOrderExpression(modelClass, field);
+            if (relationExpression != null) {
+                query.orderByUnSafely(relationExpression + (asc ? " asc" : " desc"));
+                continue;
+            }
+            throw orderByError("不支持的排序字段 [" + field + "], 可用字段: " + String.join(", ", allowed.keySet())
+                    + "; 关系字段按 \"关系属性.字段\" 排序, 仅支持一对一关系");
         }
     }
 
     /**
-     * 可以被 order by 的列名(下划线形式)
+     * 可以被 order by 的列名
      * <p>
-     * 以主表的 DO 为准, 排除 {@code @Column(ignore = true)} 这类非真实列的字段。
+     * 同时登记"属性名(驼峰)"与"列名(下划线)"两种写法, 二者都指向同一条真实列,
+     * 前端传 {@code clazzPk} 或 {@code clazz_pk} 都能排序。
+     * <p>
+     * 真实列名优先取 {@code @Column} 注解上的值(用于字段名与列名不完全对应的场景),
+     * 注解未指定时才按驼峰转下划线推导。{@code @Column(ignore = true)} 的字段
+     * 不是真实列, 直接排除。
      *
-     * @return 列名集合
+     * @return 可排序写法(驼峰或下划线)到真实列名的映射, 保持字段声明顺序
      */
-    private Set<String> orderableColumns() {
-        Set<String> columns = new LinkedHashSet<>();
+    private Map<String, String> orderableColumns() {
+        Map<String, String> columns = new LinkedHashMap<>();
         for (Field field : ReflectUtil.getFieldList(modelAnnotation.baseDOClass())) {
             Column column = field.getAnnotation(Column.class);
             if (column != null && column.ignore()) {
                 continue;
             }
-            columns.add(column(field.getName()));
+            String columnName = column != null && StringUtils.isNotBlank(column.value())
+                    ? column.value()
+                    : column(field.getName());
+            columns.putIfAbsent(field.getName(), columnName);
+            columns.putIfAbsent(columnName, columnName);
         }
         return columns;
+    }
+
+    /**
+     * 把前端传入的排序字段解析成真实列名
+     * <p>
+     * 依次尝试: 原样命中(驼峰或下划线)、小写后命中。解析不出返回 null,
+     * 由调用方抛 500002, 绝不把未识别的字符串拼进 SQL。
+     *
+     * @param field   前端传入的排序字段
+     * @param allowed {@link #orderableColumns()} 的可排序映射
+     * @return 真实列名, 无法识别时返回 null
+     */
+    private String resolveOrderColumn(String field, Map<String, String> allowed) {
+        String columnName = allowed.get(field);
+        if (columnName != null) {
+            return columnName;
+        }
+        return allowed.get(field.toLowerCase(Locale.ROOT));
     }
 
     /**

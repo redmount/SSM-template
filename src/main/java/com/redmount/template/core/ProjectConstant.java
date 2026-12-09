@@ -59,6 +59,11 @@ public final class ProjectConstant {
     public static final int ERROR_CODE_PRESENT_REQUIRED = 500005;
 
     /**
+     * condition 片段非法: 空条件, 或出现无法识别的字段名
+     */
+    public static final int ERROR_CODE_CONDITION_ILLEGAL = 500006;
+
+    /**
      * 系统字段: 永远不写进 {@code _present}, 也不接受客户端指定
      */
     public static final java.util.Set<String> SYSTEM_FIELDS =

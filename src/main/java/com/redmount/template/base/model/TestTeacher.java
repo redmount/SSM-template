@@ -1,7 +1,7 @@
 package com.redmount.template.base.model;
 
 import com.redmount.template.base.repo.TestTeacherMapper;
-import com.redmount.template.core.BaseDO;
+import com.redmount.template.core.BaseDOLogicDeletion;
 import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.core.annotation.Validate;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -21,7 +21,7 @@ import lombok.EqualsAndHashCode;
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestTeacher.class, baseDOMapperClass = TestTeacherMapper.class)
-public class TestTeacher extends BaseDO implements Serializable {
+public class TestTeacher extends BaseDOLogicDeletion implements Serializable {
     /**
      * 教师名称
      */

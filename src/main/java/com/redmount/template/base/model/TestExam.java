@@ -2,7 +2,7 @@ package com.redmount.template.base.model;
 
 import com.mybatisflex.annotation.Table;
 import com.redmount.template.base.repo.TestExamMapper;
-import com.redmount.template.core.BaseDO;
+import com.redmount.template.core.BaseDOLogicDeletion;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.io.Serializable;
@@ -20,7 +20,7 @@ import lombok.EqualsAndHashCode;
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestExam.class, baseDOMapperClass = TestExamMapper.class)
-public class TestExam extends BaseDO implements Serializable {
+public class TestExam extends BaseDOLogicDeletion implements Serializable {
     @Schema(description = "考试名称")
     private String name;
 

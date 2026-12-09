@@ -63,8 +63,8 @@ public class FileController {
                 savedFile.mkdirs();
             }
             file.transferTo(new File(savedPath + savedFileName));
-            // 存记录
-            service.save(sysFile);
+            // 存记录(主键为空, 走 saveAutomatically 的新增分支)
+            service.saveAutomatically(sysFile, false);
 
         }
         return ResultGenerator.genSuccessResult(fileList);

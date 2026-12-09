@@ -8,9 +8,12 @@ import com.redmount.template.base.repo.TestExamItemMapper;
 import com.redmount.template.base.repo.TestExamMapper;
 import com.redmount.template.base.repo.TestExamRecordMapper;
 import com.redmount.template.base.repo.TestStudentMapper;
+import com.redmount.template.base.service.TestExamItemBaseService;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.redmount.template.core.annotation.RelationedEntity;
+import com.redmount.template.service.ExamService;
+import com.redmount.template.service.StudentService;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -36,16 +39,19 @@ import java.util.List;
 public class ExamRecordModel extends TestExamRecord {
 
     @RelationData(baseDOClass = TestExam.class, baseDOMapperClass = TestExamMapper.class,
+            baseServiceClass = ExamService.class,
             foreignProperty = "examPk")
     @Schema(description = "所属考试")
     private ExamModel exam;
 
     @RelationData(baseDOClass = TestStudent.class, baseDOMapperClass = TestStudentMapper.class,
+            baseServiceClass = StudentService.class,
             foreignProperty = "studentPk")
     @Schema(description = "学生")
     private StudentModel student;
 
     @RelationData(baseDOClass = TestExamItem.class, baseDOMapperClass = TestExamItemMapper.class,
+            baseServiceClass = TestExamItemBaseService.class,
             mainProperty = "recordPk", isOneToMany = true)
     @Schema(description = "各科成绩列表")
     private List<TestExamItem> items;

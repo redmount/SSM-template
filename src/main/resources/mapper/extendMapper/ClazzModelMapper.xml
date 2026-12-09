@@ -4,5 +4,13 @@
     <select id="getStudentsCountByClassPk" parameterType="String" resultType="Integer">
         select count(pk) from test_student where clazz_pk=#{clazzPk}
     </select>
+
+    <select id="countStudentsByPks" resultType="java.util.HashMap">
+        select clazz_pk as clazzPk, count(pk) as studentsCount
+        from test_student
+        where clazz_pk in
+        <foreach collection="pks" item="p" open="(" separator="," close=")">#{p}</foreach>
+        group by clazz_pk
+    </select>
 </mapper>
 

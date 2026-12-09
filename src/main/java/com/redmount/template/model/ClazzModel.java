@@ -2,11 +2,15 @@ package com.redmount.template.model;
 
 import com.redmount.template.base.model.*;
 import com.redmount.template.base.repo.*;
+import com.redmount.template.base.service.TestClazzInfoBaseService;
 import com.redmount.template.core.annotation.Keywords;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.redmount.template.core.annotation.RelationedEntity;
+import com.redmount.template.service.ExamService;
+import com.redmount.template.service.StudentService;
+import com.redmount.template.service.TeacherService;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -24,6 +28,7 @@ public class ClazzModel extends TestClazz {
     @RelationData(
             baseDOClass = TestTeacher.class, // 实际关联的DO的类型
             baseDOMapperClass = TestTeacherMapper.class, // 实际应该调用的Mapper类
+            baseServiceClass = TeacherService.class, // 装载时改走它自己的Service
             foreignProperty = "adviserPk")
     // 从表的pk对应字段,所谓从表,就是代表我当前正在写的这个属性所对应的表.我们现在写的是adviser属性,所以标识出Teacher的pk字段即为"FOREIGN"Property
     @Schema(description = "班主任") // OpenAPI 注解
@@ -33,6 +38,7 @@ public class ClazzModel extends TestClazz {
     // 班级信息知道自己属于哪个班级,但班级不知道自己的班级信息是谁
     @RelationData(baseDOClass = TestClazzInfo.class, // 实际关联的DO的类型
             baseDOMapperClass = TestClazzInfoMapper.class, // 实际应该调用的Mapper类
+            baseServiceClass = TestClazzInfoBaseService.class, // 装载时改走它自己的Service
             mainProperty = "clazzPk") // 主表pk对应的字段
     @Schema(description = "班级信息")
     private TestClazzInfo info;
@@ -41,6 +47,7 @@ public class ClazzModel extends TestClazz {
     // 学生知道自己属于哪个班级,而班级不知道自己的学生都由哪些.
     @RelationData(baseDOClass = TestStudent.class, // 实际关联的DO的类型
             baseDOMapperClass = TestStudentMapper.class, // 实际应该调用的Mapper类
+            baseServiceClass = StudentService.class, // 装载时改走它自己的Service
             mainProperty = "clazzPk", // 在这个DO中,哪个属性代表本类的实体 // 在表结构中,每个学生都记录了自己属于哪个班级,字段为"clazz_pk",对应的Java属性名为"clazzPk"
             isOneToMany = true) // 一对多关系,会查询出多条对象
     @Schema(description = "学生列表") // OpenAPI 注解
@@ -51,6 +58,7 @@ public class ClazzModel extends TestClazz {
     // 班级不知道自己有哪些老师,老师也不知道自己有哪些班级,但是中间表知道
     @RelationData(baseDOClass = TestTeacher.class, // 实际关联的DO的类型
             baseDOMapperClass = TestTeacherMapper.class, // 实际应该调用的Mapper类
+            baseServiceClass = TeacherService.class, // 装载时改走它自己的Service
             isManyToMany = true, // 多对多关系,会到中间表(relationDOTypeName)中查询关系
             relationDOClass = RTestTeacherTTestClazz.class, // 关系表对应的DO类型
             relationDOMapperClass = RTestTeacherTTestClazzMapper.class, // 关系表对应的Mapper类
@@ -73,6 +81,7 @@ public class ClazzModel extends TestClazz {
     // 考试知道自己属于哪个班级,而班级不知道自己的考试都有哪些.
     @RelationData(baseDOClass = TestExam.class, // 实际关联的DO的类型
             baseDOMapperClass = TestExamMapper.class, // 实际应该调用的Mapper类
+            baseServiceClass = ExamService.class, // 装载时改走它自己的Service
             mainProperty = "clazzPk", // 考试表中记录本班主键的字段
             isOneToMany = true) // 一对多关系,会查询出多条对象
     @Schema(description = "考试列表")

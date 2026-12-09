@@ -3,7 +3,7 @@ package com.redmount.template.base.model;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import com.redmount.template.base.repo.TestClazzMapper;
-import com.redmount.template.core.BaseDO;
+import com.redmount.template.core.BaseDOLogicDeletion;
 import com.redmount.template.core.annotation.RelationData;
 import com.redmount.template.core.annotation.Validate;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -23,7 +23,7 @@ import lombok.EqualsAndHashCode;
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestClazz.class, baseDOMapperClass = TestClazzMapper.class)
-public class TestClazz extends BaseDO implements Serializable {
+public class TestClazz extends BaseDOLogicDeletion implements Serializable {
     /**
      * 班级名称
      */

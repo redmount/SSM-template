@@ -18,9 +18,9 @@ import java.util.regex.Pattern;
  * <p>
  * 让 condition 不只作用于主表, 也能作用于关联表, 写法是属性路径:
  * <pre>
- * /class?condition=adviser.name like '%李%'                班主任姓李的班级
- * /class?condition=students.name like '%王%'                有王姓学生的班级
- * /class?condition=teachers.exams.name like '%期中%'       任课老师参与过期中考试的班级
+ * /clazz?condition=adviser.name like '%李%'                班主任姓李的班级
+ * /clazz?condition=students.name like '%王%'                有王姓学生的班级
+ * /clazz?condition=teachers.exams.name like '%期中%'       任课老师参与过期中考试的班级
  * /exam?condition=records.student.clazz.name = '高一(1)班'  指定班级的考试
  * </pre>
  * 原理: 路径前缀是关系属性, 逐级解析出目标表的表名/连接键, 再把整段谓词改写成
@@ -140,6 +140,132 @@ public class RelationConditionResolver {
         }
         matcher.appendTail(builder);
         return builder.toString();
+    }
+
+    /**
+     * 把 order by 中的关系路径改写成标量子查询
+     * <p>
+     * 支持形如 {@code 关系属性.字段} 的排序写法:
+     * <pre>
+     * /clazz?orderBy=adviser.name                    按班主任姓名排班级
+     * /clazz?orderBy=adviser.name desc,pk asc        关系列与主表列混排
+     * /exam?orderBy=clazz.name                       按考试所属班级名排
+     * </pre>
+     * 只接受一对一关系: 一对多、多对多无法唯一确定一行, 排序没有确定含义, 直接返回 null
+     * 让调用方报错。生成的表达式形如
+     * {@code (select ro1.name from test_teacher ro1 where ro1.pk = test_clazz.adviser_pk and ro1.deleted = 0)},
+     * 多级路径会逐层嵌套。子表若支持逻辑删除, 条件里自动排除已删除行。
+     *
+     * @param modelClass 主实体 Model 类(关系字段声明在这里)
+     * @param orderPath  排序路径, 形如 adviser.name
+     * @return 可直接放进 order by 的标量子查询, 路径不成立时返回 null
+     */
+    public static String buildOrderExpression(Class<?> modelClass, String orderPath) {
+        if (StringUtils.isBlank(orderPath) || modelClass == null) {
+            return null;
+        }
+        String path = orderPath.trim();
+        if (path.indexOf('.') < 0) {
+            return null;
+        }
+        String[] segments = path.split("\\.");
+        String snakeColumn = toSnakeColumn(segments[segments.length - 1]);
+        if (StringUtils.isBlank(snakeColumn)) {
+            return null;
+        }
+        List<String> relationPath = new ArrayList<>(Arrays.asList(segments).subList(0, segments.length - 1));
+        Class<?> leafDOClass = resolveLeafDO(modelClass, relationPath);
+        if (leafDOClass == null || !hasColumn(leafDOClass, snakeColumn)) {
+            return null;
+        }
+        if (!allUniqueRelation(modelClass, relationPath)) {
+            return null;
+        }
+        int[] seq = {0};
+        return buildScalarSubquery(modelClass, relationPath, 0, mainTableName(modelClass), snakeColumn, seq);
+    }
+
+    /**
+     * 关系路径上的每一跳都必须是一对一
+     */
+    private static boolean allUniqueRelation(Class<?> owner, List<String> relationPath) {
+        for (String relationName : relationPath) {
+            Field field = relationField(owner, relationName);
+            if (field == null) {
+                return false;
+            }
+            RelationData annotation = field.getAnnotation(RelationData.class);
+            if (annotation == null || annotation.isRelation()
+                    || annotation.isOneToMany() || annotation.isManyToMany()) {
+                return false;
+            }
+            owner = declaredTarget(field);
+        }
+        return true;
+    }
+
+    /**
+     * 沿关系路径构造标量子查询
+     *
+     * @param owner         当前跳的起点 Model 类
+     * @param relationPath  关系属性路径
+     * @param index         当前跳下标
+     * @param parentRef     父表引用(表名或子查询别名)
+     * @param leafColumn    最内层取值的列名
+     * @param seq           别名序号
+     * @return 标量子查询片段, 路径不成立时返回 null
+     */
+    private static String buildScalarSubquery(Class<?> owner, List<String> relationPath, int index,
+                                             String parentRef, String leafColumn, int[] seq) {
+        if (index >= relationPath.size()) {
+            return null;
+        }
+        Field field = relationField(owner, relationPath.get(index));
+        if (field == null) {
+            return null;
+        }
+        RelationData annotation = field.getAnnotation(RelationData.class);
+        if (annotation == null || annotation.isRelation()) {
+            return null;
+        }
+        Class<?> targetModel = declaredTarget(field);
+        String targetTable = tableName(annotation.baseDOClass());
+        boolean isLast = index == relationPath.size() - 1;
+        String alias = "ro" + (++seq[0]);
+
+        String selection;
+        if (isLast) {
+            selection = alias + "." + leafColumn;
+        } else {
+            selection = buildScalarSubquery(targetModel, relationPath, index + 1, alias, leafColumn, seq);
+            if (selection == null) {
+                return null;
+            }
+        }
+
+        String joinCondition;
+        if (StringUtils.isNotBlank(annotation.mainProperty())) {
+            // 外键在子表
+            joinCondition = alias + "." + column(annotation.mainProperty()) + " = " + parentRef + "." + PK_COLUMN;
+        } else if (StringUtils.isNotBlank(annotation.foreignProperty())) {
+            // 外键在主表
+            joinCondition = alias + "." + PK_COLUMN + " = " + parentRef + "." + column(annotation.foreignProperty());
+        } else {
+            return null;
+        }
+        String alive = hasColumn(annotation.baseDOClass(), "deleted") ? " and " + alias + ".deleted = 0" : "";
+        return "(select " + selection + " from " + targetTable + " " + alias
+                + " where " + joinCondition + alive + ")";
+    }
+
+    /**
+     * 列名归一成下划线形式: 已经是下划线的原样小写, 驼峰转下划线
+     */
+    private static String toSnakeColumn(String name) {
+        if (StringUtils.isBlank(name)) {
+            return null;
+        }
+        return name.indexOf('_') >= 0 ? name.toLowerCase() : column(name);
     }
 
     /**

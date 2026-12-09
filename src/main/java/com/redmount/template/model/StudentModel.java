@@ -10,6 +10,8 @@ import com.redmount.template.core.annotation.Keywords;
 import com.redmount.template.core.annotation.RelationData;
 import io.swagger.v3.oas.annotations.media.Schema;
 import com.redmount.template.core.annotation.RelationedEntity;
+import com.redmount.template.service.ClazzService;
+import com.redmount.template.service.ExamRecordService;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -25,11 +27,13 @@ public class StudentModel extends TestStudent {
     @Keywords
     @Schema(description = "学生名称")
     private String name;
-    @RelationData(baseDOClass = TestClazz.class, baseDOMapperClass = TestClazzMapper.class, foreignProperty = "clazzPk")
+
+    @RelationData(baseDOClass = TestClazz.class, baseDOMapperClass = TestClazzMapper.class, baseServiceClass = ClazzService.class, foreignProperty = "clazzPk")
     ClazzModel clazz;
 
     // 一对多关系: 学生知道自己考过哪些试, 每条成绩记录里记录了学生的主键
     @RelationData(baseDOClass = TestExamRecord.class, baseDOMapperClass = TestExamRecordMapper.class,
+            baseServiceClass = ExamRecordService.class,
             mainProperty = "studentPk", isOneToMany = true)
     @Schema(description = "考试成绩记录列表")
     private List<ExamRecordModel> examRecords;
