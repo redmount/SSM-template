@@ -21,6 +21,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.ParameterizedType;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -706,12 +707,34 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
             saveManyToManyDeep((BaseDO) model, annotation, children);
         } else if (annotation.isOneToMany()) {
             String foreignFieldName = annotation.mainProperty();
-            // 保持原有语义: 传进来的列表就是"这个父实体名下的全部子项",
-            // 所以先把旧的外键清掉, 再把列表里的挂上去(未列出的即被解除关系)
-            detachOneToMany((BaseDO) model, annotation);
-            for (Object child : children) {
-                persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
-                        foreignFieldName, (BaseDO) model, false, respectPresent);
+            // 传进来的列表就是"这个父实体名下的全部子项", 没列出的会被解除关系。
+            // 但"怎么挂上去"要分两种: 子项带了业务列, 就逐条写(外键跟着同一条 UPDATE 走, 没有额外成本);
+            // 全部是"只带主键的引用"时, 关系本身没变, 不该把外键重写一遍 —— 直接按差额解绑即可。
+            if (isReferenceOnly(children, annotation)) {
+                List<String> keepPks = new ArrayList<>(children.size());
+                for (Object child : children) {
+                    keepPks.add(pkOf(child));
+                }
+                Set<String> attached = attachedChildPks(annotation, foreignFieldName, ((BaseDO) model).getPk());
+                detachOneToManyExcept((BaseDO) model, annotation, keepPks);
+                for (Object child : children) {
+                    if (attached.contains(pkOf(child))) {
+                        // 本来就挂在我名下, 这次也没带要写的列: 不需要访问数据库
+                        if (child instanceof BaseDO childDO) {
+                            initPresent(childDO);
+                        }
+                        continue;
+                    }
+                    // 没挂在我名下(新增的、或从别的父实体挪过来的): 外键必须写
+                    persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
+                            foreignFieldName, (BaseDO) model, false, respectPresent);
+                }
+            } else {
+                detachOneToMany((BaseDO) model, annotation);
+                for (Object child : children) {
+                    persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
+                            foreignFieldName, (BaseDO) model, false, respectPresent);
+                }
             }
         } else {
             if (StringUtils.isNotBlank(annotation.foreignProperty())) {
@@ -825,6 +848,85 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
         }
         Mapper childMapper = mapperOf(annotation.baseDOMapperClass());
         clearRelationReference(childMapper, annotation.baseDOClass(), foreignFieldName, parent.getPk());
+    }
+
+    /**
+     * 解除一对多关系, 但保留列表里已有的子项
+     * <p>
+     * 与 {@link #detachOneToMany} 的唯一区别是多一个 {@code keepPks}: 只把"库里挂着、
+     * 但本次列表里没有"的子项解绑。用于"整表覆盖"语义下减少无谓的外键重写。
+     *
+     * @param parent     父实体
+     * @param annotation 关系注解
+     * @param keepPks    需要保留的子实体主键, 为空时退化成全量解绑
+     */
+    default void detachOneToManyExcept(BaseDO parent, RelationData annotation, List<String> keepPks) {
+        String foreignFieldName = annotation.mainProperty();
+        if (StringUtils.isBlank(foreignFieldName) || StringUtils.isBlank(parent.getPk())) {
+            return;
+        }
+        Mapper childMapper = mapperOf(annotation.baseDOMapperClass());
+        String tableName = TableInfoFactory.ofEntityClass(annotation.baseDOClass()).getTableName();
+        childMapper.clearReferenceExcept(tableName, column(foreignFieldName), parent.getPk(), keepPks);
+    }
+
+    /**
+     * 这批子项是不是"只有主键、没有业务列要写"
+     * <p>
+     * 是的话说明调用方只是在表达"这些是我名下的子项", 关系本身体现为外键,
+     * 而外键已经是对的, 再去写一遍纯属浪费。
+     * <p>
+     * 空列表返回 false: 空列表的语义是"全部解除", 走整批解绑的路径更直接。
+     *
+     * @param children   本次提交的子项
+     * @param annotation 关系注解
+     * @return 全部都是纯引用时为 true
+     */
+    @SuppressWarnings("rawtypes")
+    default boolean isReferenceOnly(List<Object> children, RelationData annotation) {
+        if (children.isEmpty()) {
+            return false;
+        }
+        for (Object child : children) {
+            if (StringUtils.isBlank(pkOf(child))) {
+                // 没有主键 = 新增, 必须落库
+                return false;
+            }
+            if (presentOf(child) != null) {
+                // 声明过 _present(哪怕是空数组)就说明"这次要写", 交给原路径去写或去报缺参
+                return false;
+            }
+            // 没声明 _present 时, 只有"除系统字段外什么都没带"才算纯引用;
+            // 带了业务值又没声明写入范围, 应该照常报 500005, 不能被悄悄跳过
+            for (String name : columnsOf(annotation.baseDOClass())) {
+                if (ProjectConstant.SYSTEM_FIELDS.contains(name)) {
+                    continue;
+                }
+                if (readProperty(child, name) != null) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 查出当前挂在这个父实体名下的子实体主键
+     * <p>
+     * "重挂关系"时用来回答: 列表里这个子项本来就在我名下吗? 已经在的不必再写外键。
+     *
+     * @param annotation       关系注解
+     * @param foreignFieldName 子表里指向父实体的外键属性名
+     * @param parentPk         父实体主键
+     * @return 子实体主键集合, 参数不全时返回空集合
+     */
+    default Set<String> attachedChildPks(RelationData annotation, String foreignFieldName, String parentPk) {
+        if (StringUtils.isBlank(foreignFieldName) || StringUtils.isBlank(parentPk)) {
+            return Collections.emptySet();
+        }
+        Mapper childMapper = mapperOf(annotation.baseDOMapperClass());
+        String tableName = TableInfoFactory.ofEntityClass(annotation.baseDOClass()).getTableName();
+        return new HashSet<>(childMapper.selectReferencePks(tableName, column(foreignFieldName), parentPk));
     }
 
     /**

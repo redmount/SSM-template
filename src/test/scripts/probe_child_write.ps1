@@ -59,6 +59,13 @@ $r5 = Post-Json "$base/$pkB" 'PATCH' @{ pk = $pkB; _present = @('name', 'teacher
 $sql5 = Count-Sql $l4
 "场景5 多对多挂5教师: {0:N0} ms, {1} 条 SQL" -f $r5.ms, $sql5
 
+# --- 场景5.5: 纯引用重挂(只带 pk, 没有任何业务列) ---
+$l5 = Log-Lines
+$refOnly = @($r4.resp.data.students | ForEach-Object { @{ pk = $_.pk } })
+$r6 = Post-Json "$base/$pkB" 'PATCH' @{ pk = $pkB; _present = @('students'); students = $refOnly }
+$sql6 = Count-Sql $l5
+"场景6 纯引用重挂40学生: {0:N0} ms, {1} 条 SQL" -f $r6.ms, $sql6
+
 # --- 清理(物理删, 避免留逻辑删行) ---
 $myArgs = @('--host=localhost', '--user=ssm', '--password=2wsx@WSX', '--database=ssm', '--default-character-set=utf8mb4', '-N', '-B')
 $db = 'C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe'

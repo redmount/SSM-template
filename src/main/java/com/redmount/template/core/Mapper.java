@@ -3,6 +3,7 @@ package com.redmount.template.core;
 import com.mybatisflex.core.BaseMapper;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
@@ -40,6 +41,51 @@ public interface Mapper<T> extends BaseMapper<T> {
     int clearReference(@Param("tableName") String tableName,
                        @Param("foreignColumn") String foreignColumn,
                        @Param("parentPk") String parentPk);
+
+    /**
+     * 把外键列清成 SQL NULL, 但保留指定的一批子实体不动
+     * <p>
+     * 与 {@link #clearReference} 的区别只在最后那个 {@code not in}: 重挂关系时,
+     * 列表里已经挂在名下的子项不需要"先解除再挂回", 一条 UPDATE 就能把差额解绑掉,
+     * 省掉每个子项一次无谓的外键重写。
+     * <p>
+     * {@code keepPks} 为空时退化成全量清空, 与 {@link #clearReference} 等价。
+     * 表名与列名只来自实体注解, 主键值走 {@code #{}} 预编译, 不存在注入面。
+     *
+     * @param tableName     表名
+     * @param foreignColumn 外键列名(下划线)
+     * @param parentPk      父实体主键
+     * @param keepPks       需要保留的子实体主键, 允许为空
+     * @return 受影响的行数
+     */
+    @Update({"<script>",
+            "update `${tableName}` set `${foreignColumn}` = null ",
+            "where `${foreignColumn}` = #{parentPk} and `deleted` = 0",
+            "<if test='keepPks != null and keepPks.size() > 0'>",
+            " and `pk` not in ",
+            "<foreach collection='keepPks' item='keepPk' open='(' separator=',' close=')'>#{keepPk}</foreach>",
+            "</if>",
+            "</script>"})
+    int clearReferenceExcept(@Param("tableName") String tableName,
+                             @Param("foreignColumn") String foreignColumn,
+                             @Param("parentPk") String parentPk,
+                             @Param("keepPks") List<String> keepPks);
+
+    /**
+     * 查出当前挂在这个父实体名下的子实体主键
+     * <p>
+     * 重挂关系时用来回答"这个子项本来就在我名下吗": 已经在的就不必再写外键,
+     * 不在的(包括属于别的父实体的)才需要改归属。
+     *
+     * @param tableName     表名
+     * @param foreignColumn 外键列名(下划线)
+     * @param parentPk      父实体主键
+     * @return 子实体主键列表
+     */
+    @Select("select `pk` from `${tableName}` where `${foreignColumn}` = #{parentPk} and `deleted` = 0")
+    List<String> selectReferencePks(@Param("tableName") String tableName,
+                                    @Param("foreignColumn") String foreignColumn,
+                                    @Param("parentPk") String parentPk);
 
     /**
      * 物理删除多对多关系表里指向某些父实体的关系行
