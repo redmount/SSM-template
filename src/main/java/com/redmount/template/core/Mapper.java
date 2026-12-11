@@ -2,6 +2,7 @@ package com.redmount.template.core;
 
 import com.mybatisflex.core.BaseMapper;
 import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -41,6 +42,36 @@ public interface Mapper<T> extends BaseMapper<T> {
     int clearReference(@Param("tableName") String tableName,
                        @Param("foreignColumn") String foreignColumn,
                        @Param("parentPk") String parentPk);
+
+    /**
+     * 一条 SQL 插入多行
+     * <p>
+     * MySQL 的多值 {@code INSERT} 只有一份列清单, 所以行与行之间必须"列对齐":
+     * 调用方按各自取了哪些列分组, 同一组的列一致才拼进来。没出现在列清单里的列
+     * 落数据库默认值 —— 与 {@code BaseMapper.insert} 忽略 null 字段的行为一致。
+     * <p>
+     * 不走框架的批量通道: {@code Db.executeBatch}、{@code Db.updateEntitiesBatch}
+     * 这类方法是另一条 SqlSession, 与 Spring 事务不共享, 事务内看不到彼此的效果。
+     * 这里只是一条普通 INSERT 语句, 和其它语句在同一个事务里。
+     *
+     * @param tableName 表名
+     * @param columns   列名(下划线), 各行共享
+     * @param rows      每行的值, 顺序与 {@code columns} 一一对应
+     * @return 受影响的行数
+     */
+    @Insert({"<script>",
+            "insert into `${tableName}` (",
+            "<foreach collection='columns' item='columnName' separator=','>`${columnName}`</foreach>",
+            ") values ",
+            "<foreach collection='rows' item='row' separator=','>",
+            "(",
+            "<foreach collection='row' item='value' separator=','>#{value,jdbcType=NULL}</foreach>",
+            ")",
+            "</foreach>",
+            "</script>"})
+    int insertBatchRows(@Param("tableName") String tableName,
+                        @Param("columns") List<String> columns,
+                        @Param("rows") List<List<Object>> rows);
 
     /**
      * 把外键列清成 SQL NULL, 但保留指定的一批子实体不动

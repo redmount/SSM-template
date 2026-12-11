@@ -731,10 +731,18 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
                 }
             } else {
                 detachOneToMany((BaseDO) model, annotation);
+                // 全新的子项攒起来一条 SQL 插完, 已有子项逐条重挂外键
+                List<Object> fresh = new ArrayList<>();
                 for (Object child : children) {
+                    if (StringUtils.isBlank(pkOf(child))) {
+                        fresh.add(child);
+                        continue;
+                    }
                     persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
                             foreignFieldName, (BaseDO) model, false);
                 }
+                insertChildrenBatch(fresh, annotation.baseDOClass(), annotation.baseDOMapperClass(),
+                        foreignFieldName, ((BaseDO) model).getPk());
             }
         } else {
             if (StringUtils.isNotBlank(annotation.foreignProperty())) {
@@ -1003,6 +1011,97 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
         Map<String, Object> values = new LinkedHashMap<>();
         values.put(column(foreignFieldName), foreignPk);
         parentMapper.updateColumns(tableName, toItems(values), rawModel.getPk());
+    }
+
+    /**
+     * 批量插入一批"全新"的子实体(没有任何一个带主键).
+     * <p>
+     * 一条多值 {@code INSERT} 顶掉 N 次往返, 主键仍在应用侧生成, 不依赖回填。
+     * 语义与 {@link #persistChild} 的新增分支保持一致:
+     * <ul>
+     *     <li>忽略 {@code _present}, 按提交值全列写(与 {@code BaseMapper.insert} 忽略 null 一致)</li>
+     *     <li>外键由关系本身决定, 覆盖客户端传入的值</li>
+     *     <li>{@code created}/{@code updated} 由后端生成; {@code deleted} 走数据库默认值</li>
+     * </ul>
+     * MySQL 的多值 INSERT 只有一份列清单, 所以按"实际带了哪些列"分组, 每组一条语句。
+     * 同结构的子项(通常就是全部)只会产生一条 SQL。
+     *
+     * @param children          待插入的子实体, 必须都不带主键
+     * @param baseDOClass       子实体对应的 DO 类
+     * @param baseDOMapperClass 子实体的 Mapper
+     * @param foreignFieldName  指向父实体的外键属性名(可为空)
+     * @param parentPk          父实体主键(可为空)
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    default void insertChildrenBatch(List<Object> children, Class baseDOClass, Class baseDOMapperClass,
+                                     String foreignFieldName, String parentPk) {
+        if (children == null || children.isEmpty()) {
+            return;
+        }
+        Mapper childMapper = mapperOf(baseDOMapperClass);
+        String tableName = TableInfoFactory.ofEntityClass(baseDOClass).getTableName();
+        List<String> baseColumns = columnsOf(baseDOClass);
+        // 按列签名分组: 键是"这一组要写哪些列", 值是该组的行数据
+        Map<String, List<String>> groupColumns = new LinkedHashMap<>();
+        Map<String, List<List<Object>>> groupRows = new LinkedHashMap<>();
+        List<BaseDO> targets = new ArrayList<>(children.size());
+        for (Object child : children) {
+            BaseDO target;
+            try {
+                target = toDO(child, baseDOClass);
+            } catch (Exception e) {
+                throw new ServiceException("子实体转换失败: " + baseDOClass.getName() + " " + e.getMessage());
+            }
+            if (target == null) {
+                targets.add(null);
+                continue;
+            }
+            String pk = UUID.randomUUID().toString();
+            Date now = new Date();
+            target.setPk(pk);
+            target.setCreated(now);
+            target.setUpdated(now);
+            if (StringUtils.isNotBlank(foreignFieldName) && StringUtils.isNotBlank(parentPk)) {
+                ReflectUtil.setFieldValue(target, foreignFieldName, parentPk);
+            }
+            Map<String, Object> values = new LinkedHashMap<>();
+            values.put(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME), pk);
+            values.put(column("created"), now);
+            values.put(column("updated"), now);
+            for (String name : baseColumns) {
+                Object value = readProperty(target, name);
+                if (value != null) {
+                    values.put(column(name), value);
+                }
+            }
+            if (StringUtils.isNotBlank(foreignFieldName) && StringUtils.isNotBlank(parentPk)) {
+                values.put(column(foreignFieldName), parentPk);
+            }
+            String signature = String.join("|", values.keySet());
+            groupColumns.computeIfAbsent(signature, k -> new ArrayList<>(values.keySet()));
+            groupRows.computeIfAbsent(signature, k -> new ArrayList<>()).add(new ArrayList<>(values.values()));
+            targets.add(target);
+        }
+        for (Map.Entry<String, List<List<Object>>> entry : groupRows.entrySet()) {
+            childMapper.insertBatchRows(tableName, groupColumns.get(entry.getKey()), entry.getValue());
+        }
+        // 主键回写给调用方持有的对象: 前端和后继递归都要用
+        for (int i = 0; i < children.size(); i++) {
+            Object child = children.get(i);
+            BaseDO target = targets.get(i);
+            if (target == null) {
+                continue;
+            }
+            try {
+                ReflectUtil.setFieldValue(child, ProjectConstant.PRIMARY_KEY_FIELD_NAME, target.getPk());
+            } catch (Exception ignored) {
+                // 源对象没有 pk 属性时忽略
+            }
+            if (child instanceof BaseDO childDO) {
+                childDO.setUpdated(target.getUpdated());
+                initPresent(childDO);
+            }
+        }
     }
 
     /**
