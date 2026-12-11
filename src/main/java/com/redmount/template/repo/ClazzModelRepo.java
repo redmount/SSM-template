@@ -1,12 +1,10 @@
 package com.redmount.template.repo;
 
-import org.apache.ibatis.annotations.CacheNamespace;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.List;
 import java.util.Map;
 
-@CacheNamespace
 public interface ClazzModelRepo {
     Integer getStudentsCountByClassPk(String classPk);
 

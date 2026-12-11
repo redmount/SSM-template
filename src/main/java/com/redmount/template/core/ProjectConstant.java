@@ -2,6 +2,12 @@ package com.redmount.template.core;
 
 /**
  * 项目常量
+ * <p>
+ * 这里只放编译期就要用到的常量: 包名、字段名、各种上限值.
+ * <p>
+ * <b>错误码不放在这里.</b> 错误码的唯一来源是数据库字典表 {@code sys_service_exception},
+ * 抛出异常时直接写字面量(如 {@code new ServiceException(500004, ...)}),
+ * 免得代码和字典表两处维护、改了一处忘了另一处.
  *
  * @author 朱峰
  * @date 2018年11月12日
@@ -35,33 +41,6 @@ public final class ProjectConstant {
      * 正常业务 5 层以内足够.
      */
     public static final int MAX_RELATION_DEPTH = 32;
-
-    /**
-     * 开发期错误码段: 5xxxxx
-     * <p>
-     * 这类错误说明代码本身写错了(列名对不上、排序参数没校验住、参数类型不匹配),
-     * 不是调用方的业务问题, 排查时优先看日志。
-     */
-    public static final int ERROR_CODE_SQL_SYNTAX = 500001;
-
-    public static final int ERROR_CODE_ORDER_BY = 500002;
-
-    public static final int ERROR_CODE_ARGUMENT_TYPE = 500003;
-
-    /**
-     * 要更新的记录在库里不存在(主表或子实体都适用)
-     */
-    public static final int ERROR_CODE_RELATION_NOT_FOUND = 500004;
-
-    /**
-     * 更新请求没有提供 {@code _present}, 无法确定要写哪些列
-     */
-    public static final int ERROR_CODE_PRESENT_REQUIRED = 500005;
-
-    /**
-     * condition 片段非法: 空条件, 或出现无法识别的字段名
-     */
-    public static final int ERROR_CODE_CONDITION_ILLEGAL = 500006;
 
     /**
      * 系统字段: 永远不写进 {@code _present}, 也不接受客户端指定

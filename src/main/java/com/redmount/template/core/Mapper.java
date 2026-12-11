@@ -1,6 +1,7 @@
 package com.redmount.template.core;
 
 import com.mybatisflex.core.BaseMapper;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Update;
 
@@ -39,6 +40,32 @@ public interface Mapper<T> extends BaseMapper<T> {
     int clearReference(@Param("tableName") String tableName,
                        @Param("foreignColumn") String foreignColumn,
                        @Param("parentPk") String parentPk);
+
+    /**
+     * 物理删除多对多关系表里指向某些父实体的关系行
+     * <p>
+     * 中间表存的是"两个实体之间有没有关系", 不是业务数据, 没有"软删除后还能恢复"的场景,
+     * 所以这里走真正的 {@code delete}, 而不是 MyBatis-Flex 的逻辑删除改写:
+     * 否则每重挂一次关系就多留一批 {@code deleted = 1} 的历史行, 只增不减.
+     * <p>
+     * 因此中间表的删除必须走这个方法, <b>不要</b>对它调 {@code deleteById} /
+     * {@code deleteByQuery} —— 那两条会被框架改写成打标记, 行还在库里.
+     * <p>
+     * 表名与列名只来自实体的 {@code @Table} / 关系注解, 不接受外部输入;
+     * 主键值走 {@code #{}} 预编译, 不存在注入面.
+     *
+     * @param tableName      中间表表名
+     * @param relationColumn 记录父实体主键的列名(下划线)
+     * @param parentPks      父实体主键列表, 不能为空
+     * @return 实际删除的行数
+     */
+    @Delete({"<script>",
+            "delete from `${tableName}` where `${relationColumn}` in ",
+            "<foreach collection='parentPks' item='parentPk' open='(' separator=',' close=')'>#{parentPk}</foreach>",
+            "</script>"})
+    int deleteRelationRows(@Param("tableName") String tableName,
+                           @Param("relationColumn") String relationColumn,
+                           @Param("parentPks") List<String> parentPks);
 
     /**
      * 按指定列更新一行

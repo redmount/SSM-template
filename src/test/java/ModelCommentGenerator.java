@@ -237,19 +237,10 @@ public class ModelCommentGenerator extends PluginAdapter {
     }
 
     private void impSerializableInterface(TopLevelClass topLevelClass, IntrospectedTable introspectedTable) {
-        if (!this.implementSerializableInterface) {
-            return;
-        }
-        FullyQualifiedJavaType serializable = new FullyQualifiedJavaType("java.io.Serializable");
-        topLevelClass.addImportedType(serializable);
-        topLevelClass.addSuperInterface(serializable);
-
-        Field serialVersionUID = new Field("serialVersionUID", new FullyQualifiedJavaType("long"));
-        serialVersionUID.setVisibility(JavaVisibility.PRIVATE);
-        serialVersionUID.setStatic(true);
-        serialVersionUID.setFinal(true);
-        serialVersionUID.setInitializationString("1L");
-        topLevelClass.addField(serialVersionUID);
+        // 不再生成 implements Serializable 与 serialVersionUID:
+        // 所有 DO 都继承 BaseDO, 而 BaseDO 已经实现了 Serializable 并持有唯一的串行化标识.
+        // 子类再声明一遍只是视觉噪音, 对版本兼容没有任何作用.
+        // 保留方法签名与开关字段, 仅为兼容 generatorConfig 里旧的 implementSerializableInteface 属性
     }
 
     /**

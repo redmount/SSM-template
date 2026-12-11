@@ -3,14 +3,12 @@ package com.redmount.template.base.model;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import com.redmount.template.base.repo.TestStudentMapper;
-import com.redmount.template.core.BaseDOLogicDeletion;
+import com.redmount.template.core.BaseDO;
 import com.redmount.template.core.annotation.RelationData;
-import com.redmount.template.core.annotation.Validate;
 import io.swagger.v3.oas.annotations.media.Schema;
-import io.swagger.v3.oas.annotations.media.Schema;
-import java.io.Serializable;
+
 import com.mybatisflex.annotation.*;
-import com.redmount.template.core.annotation.RelationedEntity;
+import com.redmount.template.core.annotation.RelationalEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -19,11 +17,11 @@ import lombok.EqualsAndHashCode;
  */
 @Table("test_student")
 @Schema(description = "TestStudent（学生对象）")
-@RelationedEntity
+@RelationalEntity
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestStudent.class, baseDOMapperClass = TestStudentMapper.class)
-public class TestStudent extends BaseDOLogicDeletion implements Serializable {
+public class TestStudent extends BaseDO {
     /**
      * 学生名称
      */
@@ -37,6 +35,4 @@ public class TestStudent extends BaseDOLogicDeletion implements Serializable {
     @Schema(description = "所属班级pk")
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     private String clazzPk;
-
-    private static final long serialVersionUID = 1L;
 }

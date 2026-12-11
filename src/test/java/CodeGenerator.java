@@ -113,11 +113,13 @@ public class CodeGenerator {
      * 生成 Model 与 Mapper。
      * <p>MyBatis Generator 2.0 起配置对象只提供 Builder、MyBatisGenerator 也不再直接 new，
      * 这里整体改为 Builder 写法，回调与插件体系保持不变。</p>
+     *
+     * @param isLogicDeletion 保留入参仅为兼容旧调用点: 基类已合并为单一的 {@code BaseDO},
+     *                        逻辑删除是它自带的能力, 生成器无需再区分
      */
     public static void genModelAndMapper(String tableName, String modelName, boolean isLogicDeletion) {
-        String rootClass = isLogicDeletion
-                ? BASE_PACKAGE + ".core.BaseDOLogicDeletion"
-                : BASE_PACKAGE + ".core.BaseDO";
+        // 所有表的 deleted 列与逻辑删除都已统一, 基类只有一个, 不再按 isLogicDeletion 分支
+        String rootClass = BASE_PACKAGE + ".core.BaseDO";
 
         Context context = new Context.Builder()
                 .withId("Potato")

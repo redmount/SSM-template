@@ -21,7 +21,7 @@ import java.lang.annotation.Target;
  * {@code @ToString} / {@code @EqualsAndHashCode} 标注在类、枚举或字段上,
  * 标注在注解类型上会直接编译失败。所以实体类上仍然需要显式写:
  * <pre>
- * &#64;RelationedEntity
+ * &#64;RelationalEntity
  * &#64;Data
  * &#64;EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
  * public class StudentModel extends TestStudent {
@@ -35,5 +35,5 @@ import java.lang.annotation.Target;
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Documented
-public @interface RelationedEntity {
+public @interface RelationalEntity {
 }

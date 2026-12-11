@@ -80,10 +80,13 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     }
 
     /**
-     * 按pk删除
+     * 按 pk 删除
+     * <p>
+     * 主表走逻辑删除({@code deleted = 1}); 只有多对多中间表的关系行是物理删除,
+     * 因为中间表没有 {@code deleted} 列可以兜底。
      *
      * @param pk 实体pk
-     * @return 删除了多少条(1或0, 1代表删除成功, 0代表没有删除成功)
+     * @return 受影响的主表行数(1 或 0)
      */
     @DeleteMapping("/{pk}")
     @Override
@@ -92,16 +95,19 @@ public abstract class AbstractController<T extends BaseDO> implements Controller
     }
 
     /**
-     * 按条件物理删除
+     * 按条件删除(逻辑删除: 命中行只打 {@code deleted = 1} 标记, 数据仍在表里)
+     * <p>
+     * 顺带把命中行在多对多中间表里的关系行物理清理掉。条件为空直接拒绝(500006),
+     * 不支持"无条件清空整表"。
      *
      * @param condition 条件(小驼峰形式,SQL子语句)
-     * @return 删除了多少条数据
+     * @return 受影响的主表行数
      */
     @DeleteMapping
     @Override
     public Result<Integer> delByConditionAutomatic(@RequestParam("condition") String condition) {
         if (StringUtils.isBlank(condition)) {
-            throw new ServiceException(ProjectConstant.ERROR_CODE_CONDITION_ILLEGAL,
+            throw new ServiceException(500006,
                     "条件删除必须提供 condition, 不接受无条件删除");
         }
         return ResultGenerator.genSuccessResult(service.delByConditionAutomatically(condition));

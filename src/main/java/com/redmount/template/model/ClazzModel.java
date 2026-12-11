@@ -5,9 +5,8 @@ import com.redmount.template.base.repo.*;
 import com.redmount.template.base.service.TestClazzInfoBaseService;
 import com.redmount.template.core.annotation.Keywords;
 import com.redmount.template.core.annotation.RelationData;
+import com.redmount.template.core.annotation.RelationalEntity;
 import io.swagger.v3.oas.annotations.media.Schema;
-import io.swagger.v3.oas.annotations.media.Schema;
-import com.redmount.template.core.annotation.RelationedEntity;
 import com.redmount.template.service.ExamService;
 import com.redmount.template.service.StudentService;
 import com.redmount.template.service.TeacherService;
@@ -16,7 +15,7 @@ import lombok.EqualsAndHashCode;
 
 import java.util.List;
 
-@RelationedEntity
+@RelationalEntity
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestClazz.class, // 本类继承的DO类型

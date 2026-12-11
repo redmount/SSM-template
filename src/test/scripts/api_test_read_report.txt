@@ -1,0 +1,258 @@
+读接口全量回归  2026-12-11 22:38:53  目标 http://localhost:18801
+
+No   分组       结果     用例 / 请求
+--------------------------------------------------------------------------------------------------------------
+1    A-列表     PASS   /testClazz total=12
+     URL   : /testClazz
+     期望  : HTTP 200 且 total=12
+     实际  : HTTP 200, total=12, list=10 条
+2    A-列表     PASS   /testClazzInfo total=12
+     URL   : /testClazzInfo
+     期望  : HTTP 200 且 total=12
+     实际  : HTTP 200, total=12, list=10 条
+3    A-列表     PASS   /testStudent total=480
+     URL   : /testStudent
+     期望  : HTTP 200 且 total=480
+     实际  : HTTP 200, total=480, list=10 条
+4    A-列表     PASS   /testTeacher total=38
+     URL   : /testTeacher
+     期望  : HTTP 200 且 total=38
+     实际  : HTTP 200, total=38, list=10 条
+5    A-列表     PASS   /testExam total=36
+     URL   : /testExam
+     期望  : HTTP 200 且 total=36
+     实际  : HTTP 200, total=36, list=10 条
+6    A-列表     PASS   /testExamItem total=12960
+     URL   : /testExamItem
+     期望  : HTTP 200 且 total=12960
+     实际  : HTTP 200, total=12960, list=10 条
+7    A-列表     PASS   /testExamRecord total=1440
+     URL   : /testExamRecord
+     期望  : HTTP 200 且 total=1440
+     实际  : HTTP 200, total=1440, list=10 条
+8    A-列表     PASS   /rTestTeacherTTestClazz total=156
+     URL   : /rTestTeacherTTestClazz
+     期望  : HTTP 200 且 total=156
+     实际  : HTTP 200, total=156, list=10 条
+9    A-列表     PASS   /rTestExamTTestTeacher total=108
+     URL   : /rTestExamTTestTeacher
+     期望  : HTTP 200 且 total=108
+     实际  : HTTP 200, total=108, list=10 条
+10   A-列表     PASS   /clazz total=12
+     URL   : /clazz
+     期望  : HTTP 200 且 total=12
+     实际  : HTTP 200, total=12, list=10 条
+11   A-列表     PASS   /student total=480
+     URL   : /student
+     期望  : HTTP 200 且 total=480
+     实际  : HTTP 200, total=480, list=10 条
+12   A-列表     PASS   /teacher total=38
+     URL   : /teacher
+     期望  : HTTP 200 且 total=38
+     实际  : HTTP 200, total=38, list=10 条
+13   A-列表     PASS   /exam total=36
+     URL   : /exam
+     期望  : HTTP 200 且 total=36
+     实际  : HTTP 200, total=36, list=10 条
+14   A-列表     PASS   /examRecord total=1440
+     URL   : /examRecord
+     期望  : HTTP 200 且 total=1440
+     实际  : HTTP 200, total=1440, list=10 条
+15   B-分页     PASS   page=1&size=5 返回 5 条
+     URL   : /testStudent?page=1&size=5
+     期望  : 5 条, pageNum=1, pageSize=5
+     实际  : 5 条, pageNum=1, pageSize=5
+16   B-分页     PASS   page=2&size=5 与第 1 页不重叠
+     URL   : /testStudent?page=2&size=5
+     期望  : 5 条且 0 条重复
+     实际  : 5 条, 重复 0 条
+17   B-分页     PASS   末页 page=96&size=5 hasNextPage=false
+     URL   : /testStudent?page=96&size=5
+     期望  : hasNextPage=false 且 5 条
+     实际  : hasNextPage=False, 5 条
+18   B-分页     PASS   越界 page=97&size=5 返回空列表
+     URL   : /testStudent?page=97&size=5
+     期望  : list=0 且 total 仍为 480
+     实际  : list=0, total=480
+19   B-分页     PASS   size=1000 不低于实际总数
+     URL   : /testClazz?size=1000
+     期望  : 12 条(不足一页时全返回)
+     实际  : 12 条, pageSize=1000
+20   C-关键字    PASS   /clazz?keywords=高一 命中且全部含关键字
+     URL   : /clazz?keywords=高一
+     期望  : 非空且每项 name/nickName 含“高一”
+     实际  : 4 条, 不符 0 条, total=4
+21   C-关键字    PASS   /student?keywords=史 命中
+     URL   : /student?keywords=史
+     期望  : total > 0
+     实际  : total=4
+22   C-关键字    PASS   keywords 无匹配返回空
+     URL   : /student?keywords=zzz不存在zzz
+     期望  : total=0 且 list 为空
+     实际  : total=0, list=0
+23   D-条件     PASS   condition=pk='c01' 命中 1 条
+     URL   : /testClazz?condition=pk='c01'
+     期望  : total=1 且 pk 匹配
+     实际  : total=1, pk=c01
+24   D-条件     PASS   condition=1=1 全表
+     URL   : /testClazz?condition=1=1
+     期望  : total=12
+     实际  : total=12
+25   D-条件     PASS   非法 SQL 返回 500001
+     URL   : /testClazz?condition=pk%20%3D
+     期望  : 业务码 500001
+     实际  : HTTP 500, 业务码 500001
+26   E-排序     PASS   orderBy=name asc 升序
+     URL   : /testClazz?orderBy=name&size=12
+     期望  : 与数据库 order by name asc 完全一致
+     实际  : 高一(1)班 ... 高二(4)班
+27   E-排序     PASS   orderBy=name desc 降序
+     URL   : /testClazz?orderBy=name%20desc&size=12
+     期望  : 与数据库 order by name desc 完全一致
+     实际  : 高二(4)班 ... 高一(1)班
+28   E-排序     PASS   非法字段返回 500002
+     URL   : /testClazz?orderBy=no_such_column
+     期望  : 业务码 500002
+     实际  : HTTP 500, 业务码 500002
+29   E-排序     PASS   注入式 orderBy 被拒 500002
+     URL   : /testClazz?orderBy=name%3Bdrop%20table%20test_clazz
+     期望  : 业务码 500002
+     实际  : HTTP 500, 业务码 500002
+30   E-排序     PASS   orderBy=nick_name 下划线写法可用
+     URL   : /testClazz?orderBy=nick_name%20asc&size=12
+     期望  : 与数据库 order by nick_name asc 一致
+     实际  : 12 条, 首条 c01
+31   E-排序     PASS   orderBy=NICK_NAME 大小写不敏感
+     URL   : /testClazz?orderBy=NICK_NAME%20asc&size=12
+     期望  : 与数据库 order by nick_name asc 一致
+     实际  : 12 条, 首条 c01
+32   E-排序     PASS   orderBy=adviser.name 按班主任姓名排序
+     URL   : /clazz?orderBy=adviser.name%20asc&size=12
+     期望  : 与 left join test_teacher 的 t.name asc 一致
+     实际  : 12 条, 首条 c09
+33   E-排序     PASS   一对多排序被拒 500002
+     URL   : /testClazz?orderBy=students.name
+     期望  : 业务码 500002(一对多无唯一值)
+     实际  : HTTP 500, 业务码 500002
+34   F-单条     PASS   GET /testClazz/{pk} 字段正确
+     URL   : /testClazz/c01
+     期望  : pk=c01, name=高一(1)班
+     实际  : pk=c01, name=高一(1)班
+35   F-单条     PASS   不存在的 pk 返回 data=null
+     URL   : /testClazz/00000000-0000-0000-0000-000000000000
+     期望  : HTTP 200 且 data 为 null
+     实际  : HTTP 200, data=
+36   F-单条     PASS   业务层 /clazz/{pk} 可读
+     URL   : /clazz/c01
+     期望  : pk=c01
+     实际  : HTTP 200, pk=c01
+37   G-关系     PASS   /student/{pk}?relations=clazz 带出班级
+     URL   : /student/s001?relations=clazz
+     期望  : clazz.pk=c01
+     实际  : clazz.pk=c01, name=高一(1)班
+38   G-关系     PASS   /clazz/{pk}?relations=adviser 带出班主任
+     URL   : /clazz/c01?relations=adviser
+     期望  : adviser 不为 null
+     实际  : adviser=朱海墨(高一(1)班班主任)
+39   G-关系     PASS   /clazz/{pk}?relations=info 带出班级信息
+     URL   : /clazz/c01?relations=info
+     期望  : info 非空(clazzPk 因 WRITE_ONLY 不输出)
+     实际  : info.pk=ci01
+40   G-关系     PASS   /clazz/{pk}?relations=students 带出 40 名学生
+     URL   : /clazz/c01?relations=students
+     期望  : 40 名
+     实际  : 40 名
+41   G-关系     PASS   /clazz/{pk}?relations=teachers 带出 13 名教师
+     URL   : /clazz/c01?relations=teachers
+     期望  : 13 名
+     实际  : 13 名
+42   G-关系     PASS   /clazz/{pk}?relations=exams 带出 3 场考试
+     URL   : /clazz/c01?relations=exams
+     期望  : 3 场
+     实际  : 3 场
+43   G-关系     PASS   /teacher/{pk} 未带 token 返回 401
+     URL   : /teacher/t01
+     期望  : 业务码 401(该接口有 @Token)
+     实际  : HTTP 401, 业务码 401
+44   G-关系     PASS   /exam/{pk}?relations=teachers 多对多带出教师
+     URL   : /exam/e01?relations=teachers
+     期望  : teachers 非空
+     实际  : 3 名教师
+45   G-关系     PASS   /student/{pk}?relations=examRecords 带出 3 条成绩
+     URL   : /student/s001?relations=examRecords
+     期望  : 3 条且都归属该生
+     实际  : 3 条, 归属异常 0 条
+46   G-关系     PASS   /exam/{pk}?relations=records 带出 40 条记录
+     URL   : /exam/e01?relations=records
+     期望  : 40 条
+     实际  : 40 条
+47   G-关系     PASS   /examRecord/{pk}?relations=items 带出 9 个小题
+     URL   : /examRecord/r00001?relations=items
+     期望  : 9 个
+     实际  : 9 个
+48   L-装载     PASS   /student/{pk}?relations=clazz 带出班级人数与是否大班
+     URL   : /student/s001?relations=clazz
+     期望  : studentsCount=40, isBig=True
+     实际  : studentsCount=40, isBig=True
+49   L-装载     PASS   /exam/{pk}?relations=clazz 同样补派生字段
+     URL   : /exam/e01?relations=clazz
+     期望  : studentsCount=40, isBig=True
+     实际  : studentsCount=40, isBig=True
+50   L-装载     PASS   /clazz/{pk}?relations=students 子实体仍带 _present
+     URL   : /clazz/c01?relations=students
+     期望  : 40 名学生都带 _present
+     实际  : 40 名学生, 缺 _present 的 0 名
+51   L-装载     PASS   /clazz/{pk}?relations=adviser.clazzes 二层班级也补人数
+     URL   : /clazz/c01?relations=adviser.clazzes
+     期望  : 每个二层班级都带 studentsCount
+     实际  : 3 个班级, 带出人数 3 个
+52   H-多层     PASS   /clazz/{pk}?relations=students.examRecords 两层
+     URL   : /clazz/c01?relations=students.examRecords
+     期望  : 40 名学生都带 examRecords
+     实际  : 40 名学生, 带出 40 名
+53   H-多层     PASS   /clazz/{pk}?relations=students.examRecords.exam 三层
+     URL   : /clazz/c01?relations=students.examRecords.exam
+     期望  : 每条成绩都带 exam
+     实际  : 120 条成绩, 带出 exam 120 条
+54   H-多层     PASS   /clazz/{pk}?relations=teachers.clazzes 多对多再展开
+     URL   : /clazz/c01?relations=teachers.clazzes
+     期望  : 每名教师都带出班级列表
+     实际  : 13 名教师, 带出 13 名
+55   H-多层     PASS   /examRecord/{pk}?relations=exam.clazz 反向回溯
+     URL   : /examRecord/r00001?relations=exam.clazz
+     期望  : exam.clazz.pk=c01
+     实际  : exam.name=第一次月考(高一(1)班), clazz=高一(1)班
+56   H-多层     PASS   /clazz/{pk}?relations=adviser.clazzes 班主任带其全部班级
+     URL   : /clazz/c01?relations=adviser.clazzes
+     期望  : adviser.clazzes 非空
+     实际  : adviser=朱海墨(高一(1)班班主任), 3 个班级
+57   I-计数     PASS   /testClazz/count = 12
+     URL   : /testClazz/count
+     期望  : count=12
+     实际  : count=12
+58   I-计数     PASS   /student/count = 480
+     URL   : /student/count
+     期望  : count=480
+     实际  : count=480
+59   I-计数     PASS   count 带条件 = 40
+     URL   : /testStudent/count?condition=clazz_pk%3D'c01'
+     期望  : count=40
+     实际  : count=40
+60   J-结构     PASS   /testClazz/schema 含 name
+     URL   : /testClazz/schema
+     期望  : 含 name 字段
+     实际  : 字段: nickName,detail,adviserPk,name
+61   J-结构     PASS   /student/schema 含 examRecords
+     URL   : /student/schema
+     期望  : 含 examRecords 关系
+     实际  : 字段: name,examRecords,clazzPk,clazz
+62   K-输出     PASS   列表每项都带 _present
+     URL   : /testClazz?size=5
+     期望  : 5 项都有 _present
+     实际  : 缺 _present 的 0 项
+63   K-输出     PASS   created/updated 不外泄
+     URL   : /testClazz/c01
+     期望  : 响应中无 created/updated
+     实际  : 泄露字段: 
+
+总计 63 条: 通过 63, 失败 0

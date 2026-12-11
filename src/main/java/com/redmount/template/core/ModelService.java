@@ -190,17 +190,6 @@ public interface ModelService<T> {
     T saveManyToManyRelation(T model, Field field);
 
     /**
-     * 批量持久化
-     * <p>
-     * 写入语义是"整列覆盖": 主键为空的行按插入处理, 主键非空的行按全列更新处理。
-     * 与 {@link #saveAutomatically} 的 {@code _present} 语义不同, 这里不看 {@code _present}。
-     *
-     * @param models 需要存储的实体列表
-     * @return 已保存的实体列表, 顺序与入参一致
-     */
-    List<T> save(List<T> models);
-
-    /**
      * 通过主鍵刪除
      *
      * @param pk 主键

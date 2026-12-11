@@ -1,10 +1,10 @@
 package com.redmount.template.configurer;
 
-import com.redmount.template.core.ProjectConstant;
 import com.redmount.template.core.Result;
 import com.redmount.template.core.ResultCode;
 import com.redmount.template.core.exception.AuthorizationException;
 import com.redmount.template.core.exception.ServiceException;
+import com.redmount.template.system.model.SysServiceException;
 import com.redmount.template.util.JsonUtil;
 import com.redmount.template.util.RequestUtil;
 import jakarta.servlet.ServletException;
@@ -13,6 +13,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.BadSqlGrammarException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -88,13 +91,28 @@ public class WebMvcConfigurer implements org.springframework.web.servlet.config.
                 // 路径/查询参数类型不匹配(如 size=abc), 属于开发期错误 500003
                 String required = mismatch.getRequiredType() == null
                         ? "目标类型" : mismatch.getRequiredType().getSimpleName();
-                fillDeveloperError(result, ProjectConstant.ERROR_CODE_ARGUMENT_TYPE,
+                fillDeveloperError(result, 500003,
                         "参数 [" + mismatch.getName() + "] 的值 [" + mismatch.getValue()
                                 + "] 无法转换为 " + required);
                 logger.warn("参数类型不匹配", e);
+            } else if (e instanceof HttpMessageNotReadableException) {
+                // 请求体读不出来: 不是合法 JSON、字段类型对不上、少了引号...
+                // 这是调用方输入的问题, 不是"服务端没预料到"的内部错误, 所以不套 500000 兜底,
+                // 按 400 把解析器的原话返给前端(dev 下附带堆栈), 定位问题最快
+                result.setCode(ResultCode.FAIL).setMessage(rootMessage(e));
+                if ("dev".equals(env)) {
+                    result.setData(e.getStackTrace());
+                }
+                logger.warn("请求体无法解析", e);
+            } else if (e instanceof HttpRequestMethodNotSupportedException
+                    || e instanceof HttpMediaTypeNotSupportedException) {
+                // 请求方法/媒体类型用错(对只读接口发了 POST、Content-Type 不是 json 等),
+                // 同样属于调用方错误, 原样告知, 不进业务异常体系
+                result.setCode(ResultCode.FAIL).setMessage(e.getMessage());
+                logger.warn("请求方法或媒体类型不支持", e);
             } else if (isSqlSyntaxError(e)) {
                 // 列名/表名写错、order by 拼出了非法片段, 属于开发期错误 500001
-                fillDeveloperError(result, ProjectConstant.ERROR_CODE_SQL_SYNTAX, rootMessage(e));
+                fillDeveloperError(result, 500001, rootMessage(e));
                 logger.error("SQL 语法错误", e);
             } else if (e instanceof ServletException) {
                 // 参数缺失/绑定失败之类的请求级异常(如 MissingServletRequestParameterException 继承了 ServletException),
@@ -104,7 +122,15 @@ public class WebMvcConfigurer implements org.springframework.web.servlet.config.
                     result.setData(e.getStackTrace());
                 }
             } else {
-                result.setCode(ResultCode.INTERNAL_SERVER_ERROR).setMessage("接口 [" + request.getRequestURI() + "] 内部错误：【" + e.getMessage() + "】，请联系管理员");
+                // 兜底: 连业务异常都不是(空指针、连接超时、第三方报错...).
+                // 前端也要能拿到一个错误码, 不能只给 500 + exception: null,
+                // 所以套一个保留码 500000, 文案仍然由字典表决定
+                SysServiceException fallback = ServiceException.describe(
+                        ServiceException.UNKNOWN_CODE,
+                        e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                result.setCode(ResultCode.INTERNAL_SERVER_ERROR)
+                        .setException(fallback)
+                        .setMessage("接口 [" + request.getRequestURI() + "] 内部错误：【" + e.getMessage() + "】，请联系管理员");
                 String message;
                 if (handler instanceof HandlerMethod handlerMethod) {
                     message = String.format("接口 [%s] 出现异常，方法：%s.%s，异常摘要：%s",

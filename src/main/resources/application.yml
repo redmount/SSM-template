@@ -35,7 +35,12 @@ mybatis-flex:
   # XML 位置与原先的 classpath:mapper/**/*.xml 保持一致
   mapper-locations: classpath*:mapper/**/*.xml
   configuration:
-    cache-enabled: true
+    # 二级缓存默认关闭:
+    # 它是 namespace 级进程内缓存, 只要数据被应用之外的东西改过(运维直连 SQL、
+    # 数据导入、其他实例写入), 本实例就会一直返回旧值, 直到重启才恢复。
+    # 脚手架不做这个默认假设; 确有只读字典表需要缓存时, 在那个 Mapper 上单独加
+    # @CacheNamespace 并把它负责的失效点想清楚。
+    cache-enabled: false
     map-underscore-to-camel-case: true
 
 # springdoc-openapi 设置(负责生成 OpenAPI 描述)

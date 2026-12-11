@@ -68,7 +68,7 @@ public final class ConditionGuard {
      */
     public static void validateForDelete(String condition, Class<?> modelClass) {
         if (StringUtils.isBlank(condition)) {
-            throw new ServiceException(ProjectConstant.ERROR_CODE_CONDITION_ILLEGAL,
+            throw new ServiceException(500006,
                     "条件删除必须提供 condition, 不接受无条件删除");
         }
         String cleaned = LITERAL.matcher(condition).replaceAll(" ");
@@ -89,7 +89,7 @@ public final class ConditionGuard {
             if (allowed.contains(leaf.toLowerCase(Locale.ROOT))) {
                 continue;
             }
-            throw new ServiceException(ProjectConstant.ERROR_CODE_CONDITION_ILLEGAL,
+            throw new ServiceException(500006,
                     "条件中出现无法识别的字段: " + token);
         }
     }

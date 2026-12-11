@@ -12,8 +12,8 @@ import com.redmount.template.base.repo.TestExamMapper;
 import com.redmount.template.base.repo.TestTeacherMapper;
 import com.redmount.template.core.annotation.Keywords;
 import com.redmount.template.core.annotation.RelationData;
+import com.redmount.template.core.annotation.RelationalEntity;
 import io.swagger.v3.oas.annotations.media.Schema;
-import com.redmount.template.core.annotation.RelationedEntity;
 import com.redmount.template.service.ClazzService;
 import com.redmount.template.service.ExamService;
 import lombok.Data;
@@ -21,7 +21,7 @@ import lombok.EqualsAndHashCode;
 
 import java.util.List;
 
-@RelationedEntity
+@RelationalEntity
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestTeacher.class, baseDOMapperClass = TestTeacherMapper.class)

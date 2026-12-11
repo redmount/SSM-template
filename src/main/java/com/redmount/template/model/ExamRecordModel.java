@@ -10,8 +10,8 @@ import com.redmount.template.base.repo.TestExamRecordMapper;
 import com.redmount.template.base.repo.TestStudentMapper;
 import com.redmount.template.base.service.TestExamItemBaseService;
 import com.redmount.template.core.annotation.RelationData;
+import com.redmount.template.core.annotation.RelationalEntity;
 import io.swagger.v3.oas.annotations.media.Schema;
-import com.redmount.template.core.annotation.RelationedEntity;
 import com.redmount.template.service.ExamService;
 import com.redmount.template.service.StudentService;
 import lombok.Data;
@@ -31,7 +31,7 @@ import java.util.List;
  *
  * @author 朱峰
  */
-@RelationedEntity
+@RelationalEntity
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @RelationData(baseDOClass = TestExamRecord.class, baseDOMapperClass = TestExamRecordMapper.class)

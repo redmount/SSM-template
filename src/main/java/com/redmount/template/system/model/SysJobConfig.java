@@ -1,8 +1,8 @@
 package com.redmount.template.system.model;
 
 import com.mybatisflex.annotation.Table;
-import com.redmount.template.core.BaseDOLogicDeletion;
-import com.redmount.template.core.annotation.RelationedEntity;
+import com.redmount.template.core.BaseDO;
+import com.redmount.template.core.annotation.RelationalEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 import lombok.experimental.Accessors;
@@ -14,10 +14,10 @@ import lombok.experimental.Accessors;
  * 否则 MyBatis-Flex 会把同一列映射两次。
  */
 @Table("sys_job_config")
-@RelationedEntity
+@RelationalEntity
 @Data
 @EqualsAndHashCode(callSuper = true, onlyExplicitlyIncluded = true)
 @Accessors(chain = false)
-public class SysJobConfig extends BaseDOLogicDeletion {
+public class SysJobConfig extends BaseDO {
     private String name;
 }
