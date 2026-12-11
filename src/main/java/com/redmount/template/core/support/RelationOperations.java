@@ -74,6 +74,13 @@ import java.util.UUID;
 public interface RelationOperations<T extends BaseDO> extends ModelServiceSupport<T> {
 
     /**
+     * 批量解绑时单条 UPDATE 里最多放多少个父实体主键.
+     * <p>
+     * 只控制单条语句的长度, 与事务边界无关: 超出的部分拆成多条语句, 仍在同一个事务里。
+     */
+    int REFERENCE_BATCH_SIZE = 500;
+
+    /**
      * 按关系树逐层装载关系数据(批量回填).
      * <p>
      * 与"一个实体发一次查询"的做法不同, 这里把这一层的所有父实体主键收集起来,
@@ -927,6 +934,52 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
         Mapper childMapper = mapperOf(annotation.baseDOMapperClass());
         String tableName = TableInfoFactory.ofEntityClass(annotation.baseDOClass()).getTableName();
         return new HashSet<>(childMapper.selectReferencePks(tableName, column(foreignFieldName), parentPk));
+    }
+
+    /**
+     * 删除父实体前的收尾: 把子表里指向这批父实体的外键全部清成 SQL NULL.
+     * <p>
+     * 不这么做的话, 父实体被逻辑删除后, 子实体的外键仍然指着一个查不到的父,
+     * 变成既进不了任何班级、也解释不清来源的孤儿行。
+     * <p>
+     * 处理范围:
+     * <ul>
+     *     <li>一对多: 外键本来就在子表上(如 {@code test_student.clazz_pk})</li>
+     *     <li>一对一且外键在子表(如 {@code test_clazz_info.clazz_pk})</li>
+     * </ul>
+     * 不处理一对一且外键在主表的(如 {@code test_clazz.adviser_pk}): 那一列长在父实体自己身上,
+     * 父实体一旦被删就随行走掉, 不需要动; 也不处理多对多, 那是中间表的事,
+     * 由 {@link #clearManyToManyRows} 负责物理删除。
+     * <p>
+     * 分批执行: 按条件删除时一批可能上千个主键, 塞进一条 IN 会撑爆 SQL 长度。
+     *
+     * @param parentPks 要删除的父实体主键, 空集合直接返回
+     */
+    default void clearChildReferences(List<String> parentPks) {
+        if (parentPks == null || parentPks.isEmpty()) {
+            return;
+        }
+        for (Field field : ReflectUtil.getFieldList(modelClass())) {
+            RelationData annotation = field.getAnnotation(RelationData.class);
+            if (annotation == null || annotation.isRelation() || annotation.isManyToMany()) {
+                continue;
+            }
+            String mainProperty = annotation.mainProperty();
+            if (annotation.baseDOClass() == Object.class || StringUtils.isBlank(mainProperty)) {
+                continue;
+            }
+            if (!annotation.isOneToMany() && StringUtils.isNotBlank(annotation.foreignProperty())) {
+                // 一对一且外键在主表: 那一列在父实体自己身上, 不用处理
+                continue;
+            }
+            String tableName = TableInfoFactory.ofEntityClass(annotation.baseDOClass()).getTableName();
+            Mapper childMapper = mapperOf(annotation.baseDOMapperClass());
+            for (int i = 0; i < parentPks.size(); i += REFERENCE_BATCH_SIZE) {
+                List<String> batch = parentPks.subList(i,
+                        Math.min(i + REFERENCE_BATCH_SIZE, parentPks.size()));
+                childMapper.clearReferenceBatch(tableName, column(mainProperty), batch);
+            }
+        }
     }
 
     /**

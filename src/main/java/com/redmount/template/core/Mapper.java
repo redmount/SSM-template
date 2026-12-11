@@ -74,6 +74,27 @@ public interface Mapper<T> extends BaseMapper<T> {
                         @Param("rows") List<List<Object>> rows);
 
     /**
+     * 批量把外键列清成 SQL NULL
+     * <p>
+     * 删除父实体前用它解开"一堆父实体名下的一堆子实体", 一条语句搞定,
+     * 不用按父实体逐个 UPDATE。分批大小由调用方控制。
+     *
+     * @param tableName     表名
+     * @param foreignColumn 外键列名(下划线)
+     * @param parentPks     父实体主键列表, 不能为空
+     * @return 受影响的行数
+     */
+    @Update({"<script>",
+            "update `${tableName}` set `${foreignColumn}` = null ",
+            "where `${foreignColumn}` in ",
+            "<foreach collection='parentPks' item='parentPk' open='(' separator=',' close=')'>#{parentPk}</foreach>",
+            " and `deleted` = 0",
+            "</script>"})
+    int clearReferenceBatch(@Param("tableName") String tableName,
+                            @Param("foreignColumn") String foreignColumn,
+                            @Param("parentPks") List<String> parentPks);
+
+    /**
      * 把外键列清成 SQL NULL, 但保留指定的一批子实体不动
      * <p>
      * 与 {@link #clearReference} 的区别只在最后那个 {@code not in}: 重挂关系时,

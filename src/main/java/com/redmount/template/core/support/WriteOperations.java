@@ -188,9 +188,11 @@ public interface WriteOperations<T extends BaseDO> extends QueryOperations<T> {
     /**
      * 真实删除单条数据.
      * <p>
-     * 两步: 先把本实体在所有多对多中间表里的关系行<b>物理删除</b>, 再给主表打删除标记.
-     * 顺序不能反: 中间表的行没有 {@code deleted} 列兜底, 父实体先被标删的话,
-     * 那些关系行就成了既查不到、也没有主键可循的悬空数据.
+     * 三步: 先把子表里指向它的外键清成 NULL, 再把本实体在所有多对多中间表里的关系行
+     * <b>物理删除</b>, 最后给主表打删除标记。
+     * <p>
+     * 顺序不能反: 子实体解绑要在父实体还在的时候做; 中间表的行没有 {@code deleted} 列兜底,
+     * 父实体先被标删的话, 那些关系行就成了既查不到、也没有主键可循的悬空数据。
      * <p>
      * 主表本身仍走逻辑删除: {@code BaseDO} 的 {@code deleted} 由 MyBatis-Flex
      * 把 {@code deleteById} 改写成 {@code update ... set deleted = 1}.
@@ -199,7 +201,9 @@ public interface WriteOperations<T extends BaseDO> extends QueryOperations<T> {
      * @return 删除的条数(只算主表)
      */
     default int delAutomaticallyByPk(String pk) {
-        // 中间表物理删除, 必须显式清; 一对多不在此列——删父实体不连带删子实体
+        // 子实体只解绑, 不删: 它的业务数据还得留着, 但不能指着一个已经不存在的父
+        clearChildReferences(List.of(pk));
+        // 中间表物理删除, 必须显式清
         clearManyToManyRows(List.of(pk));
         Mapper mainMapper = mapperOf(modelAnnotation().baseDOMapperClass());
         return mainMapper.deleteById(pk);
@@ -208,8 +212,8 @@ public interface WriteOperations<T extends BaseDO> extends QueryOperations<T> {
     /**
      * 按条件删除.
      * <p>
-     * 先按同一条件查出将要删除的主键, 把它们的多对多关系行物理清掉, 再批量打删除标记.
-     * 多一次只取 pk 的查询, 换来中间表不留悬空行.
+     * 先按同一条件查出将要删除的主键, 把它们的子实体外键清空、多对多关系行物理清掉,
+     * 再批量打删除标记。多一次只取 pk 的查询, 换来库里不留孤儿行和悬空关系。
      *
      * @param conditionString 条件
      * @return 删除的条数(只算主表)
@@ -225,7 +229,9 @@ public interface WriteOperations<T extends BaseDO> extends QueryOperations<T> {
         QueryWrapper pkQuery = QueryWrapper.create()
                 .select(column(ProjectConstant.PRIMARY_KEY_FIELD_NAME))
                 .and(resolveMainCondition(conditionString));
-        clearManyToManyRows(collectPks(mainMapper.selectListByQuery(pkQuery)));
+        List<String> pks = collectPks(mainMapper.selectListByQuery(pkQuery));
+        clearChildReferences(pks);
+        clearManyToManyRows(pks);
         // 逻辑删除由 MyBatis-Flex 接管: deleteByQuery 会改写成 update ... set deleted = 1
         return mainMapper.deleteByQuery(delCondition);
     }

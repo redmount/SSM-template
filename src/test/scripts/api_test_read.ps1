@@ -43,23 +43,24 @@ function Case([string]$group, [string]$desc, [string]$url, [scriptblock]$verify)
 }
 
 # ---------- 预取基准数据 ----------
-$firstClazz = (dbq "select pk from test_clazz order by name limit 1")
-$clazzName = (dbq "select name from test_clazz where pk='$firstClazz'")
-$clazzStudentCount = [int](dbq "select count(*) from test_student where clazz_pk='$firstClazz'")
-$clazzExamCount = [int](dbq "select count(*) from test_exam where clazz_pk='$firstClazz'")
+# 一律带 deleted=0: 库里的逻辑删行(测试遗留)不该被当成基准数据
+$firstClazz = (dbq "select pk from test_clazz where deleted=0 order by name limit 1")
+$clazzName = (dbq "select name from test_clazz where pk='$firstClazz' and deleted=0")
+$clazzStudentCount = [int](dbq "select count(*) from test_student where clazz_pk='$firstClazz' and deleted=0")
+$clazzExamCount = [int](dbq "select count(*) from test_exam where clazz_pk='$firstClazz' and deleted=0")
 $clazzTeacherCount = [int](dbq "select count(*) from r_test_teacher_t_test_clazz where clazz_pk='$firstClazz'")
-$studentPk = (dbq "select pk from test_student where clazz_pk='$firstClazz' limit 1")
-$studentClazzPk = (dbq "select clazz_pk from test_student where pk='$studentPk'")
-$studentRecordCount = [int](dbq "select count(*) from test_exam_record where student_pk='$studentPk'")
+$studentPk = (dbq "select pk from test_student where clazz_pk='$firstClazz' and deleted=0 limit 1")
+$studentClazzPk = (dbq "select clazz_pk from test_student where pk='$studentPk' and deleted=0")
+$studentRecordCount = [int](dbq "select count(*) from test_exam_record where student_pk='$studentPk' and deleted=0")
 $teacherPk = (dbq "select teacher_pk from r_test_teacher_t_test_clazz where clazz_pk='$firstClazz' limit 1")
-$examPk = (dbq "select pk from test_exam where clazz_pk='$firstClazz' limit 1")
-$examRecordCount = [int](dbq "select count(*) from test_exam_record where exam_pk='$examPk'")
-$recordPk = (dbq "select pk from test_exam_record where exam_pk='$examPk' limit 1")
-$recordItemCount = [int](dbq "select count(*) from test_exam_item where record_pk='$recordPk'")
+$examPk = (dbq "select pk from test_exam where clazz_pk='$firstClazz' and deleted=0 limit 1")
+$examRecordCount = [int](dbq "select count(*) from test_exam_record where exam_pk='$examPk' and deleted=0")
+$recordPk = (dbq "select pk from test_exam_record where exam_pk='$examPk' and deleted=0 limit 1")
+$recordItemCount = [int](dbq "select count(*) from test_exam_item where record_pk='$recordPk' and deleted=0")
 $missingPk = '00000000-0000-0000-0000-000000000000'
-$dbAscNames = @((dbq "select name from test_clazz order by name asc") -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-$dbDescNames = @((dbq "select name from test_clazz order by name desc") -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-$dbNickAsc = @((dbq "select pk from test_clazz order by nick_name asc") -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+$dbAscNames = @((dbq "select name from test_clazz where deleted=0 order by name asc") -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+$dbDescNames = @((dbq "select name from test_clazz where deleted=0 order by name desc") -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+$dbNickAsc = @((dbq "select pk from test_clazz where deleted=0 order by nick_name asc") -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
 $dbAdviserAsc = @((dbq "select c.pk from test_clazz c left join test_teacher t on t.pk=c.adviser_pk where c.deleted=0 order by t.name asc") -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
 
 Write-Host "基准: 班级=$clazzName($firstClazz) 学生=$clazzStudentCount 考试=$clazzExamCount 教师=$clazzTeacherCount"

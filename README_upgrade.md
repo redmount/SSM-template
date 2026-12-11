@@ -261,8 +261,8 @@ public class BaseDO implements Serializable {
 中间表（`r_test_teacher_t_test_clazz`、`r_test_exam_t_test_teacher`）存的是 "两个实体之间有没有关系"，不是业务数据，没有 "软删除后恢复" 的场景. 所以它的行从库里真删，不走逻辑删除:
 
 - **重挂关系**: 先 `delete from 中间表 where 父列 in (...)` 真删旧行，再插新行. 同一对实体挂多少次，库里都只有一行，不产生 `deleted = 1` 的历史垃圾.
-- **删除父实体**: `DELETE /clazz/{pk}` 先按 Model 上的 `@RelationData(isManyToMany = true)` 遍历出所有中间表，把指向该主键的关系行真删，再给主表打 `deleted = 1`. 顺序不能反 —— 中间表没有 `deleted` 列兜底，主表先标删就成了清不掉的悬空行.
-- **按条件批量删除**: 同一套流程，先按该条件查一遍主键（只取 `pk` 列），清完中间表再 `update ... set deleted = 1`.
+- **删除父实体**: `DELETE /clazz/{pk}` 走三步 —— 先把子表外键置 NULL，再按 `isManyToMany = true` 遍历出所有中间表把关系行真删，最后给主表打 `deleted = 1`. 顺序不能反 —— 中间表没有 `deleted` 列兜底，主表先标删就成了清不掉的悬空行.
+- **按条件批量删除**: 同一套流程，先按该条件查一遍主键（只取 `pk` 列），再置空子表外键、清中间表，最后 `update ... set deleted = 1`. 返回的是主表受影响行数，子表和中间表的行数不计入.
 
 
 
@@ -271,7 +271,20 @@ public class BaseDO implements Serializable {
 对它调用 deleteById / deleteByQuery 会被框架改写成打标记, 行还在库里, 属于误用.
 ```
 
-一对多不在此列: 那种关系的外键写在子表的业务行上，删父实体不该连带删子实体，解绑只把外键置 NULL（见 4.4）.
+一对多不在此列: 那种关系的外键写在子表的业务行上，删父实体不该连带删子实体，解绑只把外键置 NULL —— 见下一节.
+
+### 3.2.2. 删父实体时子表外键置空
+
+删掉一个班级，班里的学生不该跟着消失，但也不能继续挂在一个已删除的班级上，否则 `GET /student/{pk}?relations=clazz` 会返回一个 `deleted = 1` 的班级. 处理办法是把子表的外键列写成 NULL，子实体自己的数据原样保留:
+
+- 命中 `@RelationData` 的一对多（如 `students`、`exams`），把子表的 `clazz_pk` 置 NULL.
+- 命中一对一且外键在子表（如 `info`），同样把子表的 `clazz_pk` 置 NULL.
+- 一对一外键在主表（如 `adviser`，`test_clazz.adviser_pk` 指向教师），不处理 —— 那是主表的列，随主表的逻辑删除一起废弃，教师行本身不动.
+- 多对多走中间表物理删除，见上一节.
+
+实现是 `RelationOperations.clearChildReferences(parentPks)`，按 `REFERENCE_BATCH_SIZE = 500` 分批，每批一条 `update 子表 set 外键 = null where 外键 in (...) and deleted = 0`. 所以删 1 个班级和学生有 40 条的班级，外键置空都只有 1 条 SQL. 前提是这些外键列允许 NULL，建表时必须去掉 `not null`.
+
+三步的顺序是固定的：置空子表外键 → 清中间表 → 主表逻辑删除. 全部在同一次 `@Transactional` 里，任何一步失败整体回滚.
 
 ## 3.3. 条件守卫
 
