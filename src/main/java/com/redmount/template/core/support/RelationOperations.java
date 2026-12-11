@@ -727,13 +727,13 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
                     }
                     // 没挂在我名下(新增的、或从别的父实体挪过来的): 外键必须写
                     persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
-                            foreignFieldName, (BaseDO) model, false, respectPresent);
+                            foreignFieldName, (BaseDO) model, false);
                 }
             } else {
                 detachOneToMany((BaseDO) model, annotation);
                 for (Object child : children) {
                     persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
-                            foreignFieldName, (BaseDO) model, false, respectPresent);
+                            foreignFieldName, (BaseDO) model, false);
                 }
             }
         } else {
@@ -741,7 +741,7 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
                 // 外键在主表: 先把对方存下来拿到 pk, 再回写自己的外键, 然后把自己刷回库里
                 Object child = children.get(0);
                 BaseDO persisted = persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
-                        null, null, false, false);
+                        null, null, false);
                 if (persisted != null) {
                     ReflectUtil.setFieldValue(model, annotation.foreignProperty(), persisted.getPk());
                     flushSelf((BaseDO) model, annotation.foreignProperty(), persisted.getPk());
@@ -750,7 +750,7 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
                 for (Object child : children) {
                     // 一对一且外键在子表: 没有主键时先按外键查已有记录, 查到就更新, 查不到才新增
                     persistChild(child, annotation.baseDOClass(), annotation.baseDOMapperClass(),
-                            annotation.mainProperty(), (BaseDO) model, true, respectPresent);
+                            annotation.mainProperty(), (BaseDO) model, true);
                 }
             }
         }
@@ -794,7 +794,7 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
                 children.get(0).getClass(), annotation.relationDOClass());
         Set<String> savedTargetPk = new HashSet<>();
         for (Object child : children) {
-            BaseDO target = persistChild(child, targetClass, annotation.baseDOMapperClass(), null, null, false, false);
+            BaseDO target = persistChild(child, targetClass, annotation.baseDOMapperClass(), null, null, false);
             if (target == null || StringUtils.isBlank(target.getPk())) {
                 continue;
             }
@@ -871,10 +871,11 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
     }
 
     /**
-     * 这批子项是不是"只有主键、没有业务列要写"
+     * 这批子项是不是"只表达挂接关系"
      * <p>
-     * 是的话说明调用方只是在表达"这些是我名下的子项", 关系本身体现为外键,
-     * 而外键已经是对的, 再去写一遍纯属浪费。
+     * 判据只有两条: 每个子项都带主键(不是新增), 且都没有在 {@code _present} 里声明要写哪些列。
+     * 满足就说明调用方只是在说"这些是我名下的子项" —— 前端顺手多传的字段一律忽略,
+     * 关系本身体现为外键, 而外键已经是对的, 再去写一遍纯属浪费。
      * <p>
      * 空列表返回 false: 空列表的语义是"全部解除", 走整批解绑的路径更直接。
      *
@@ -892,19 +893,10 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
                 // 没有主键 = 新增, 必须落库
                 return false;
             }
-            if (presentOf(child) != null) {
-                // 声明过 _present(哪怕是空数组)就说明"这次要写", 交给原路径去写或去报缺参
+            List<String> present = presentOf(child);
+            if (present != null && !present.isEmpty()) {
+                // 声明了要写哪些列, 就得老老实实写
                 return false;
-            }
-            // 没声明 _present 时, 只有"除系统字段外什么都没带"才算纯引用;
-            // 带了业务值又没声明写入范围, 应该照常报 500005, 不能被悄悄跳过
-            for (String name : columnsOf(annotation.baseDOClass())) {
-                if (ProjectConstant.SYSTEM_FIELDS.contains(name)) {
-                    continue;
-                }
-                if (readProperty(child, name) != null) {
-                    return false;
-                }
             }
         }
         return true;
@@ -1016,8 +1008,12 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
     /**
      * 落库单个子实体.
      * <p>
-     * 没有主键就是强制新增(主键由后端生成), 有主键就是更新:
-     * 更新前要求提供 {@code _present}(500005), 记录必须存在(500004), 只写声明过的列.
+     * 没有主键就是强制新增(主键由后端生成), 有主键就是更新: 只写 {@code _present} 声明过的列,
+     * 记录必须存在(500004).
+     * <p>
+     * 子实体这里比主表宽松: 客户端带了主键却没声明 {@code _present}, 视为"只是引用这条记录",
+     * 业务列一律不写 —— 前端多传的字段直接忽略, 不报错. 主表更新缺 {@code _present}
+     * 仍然报 500005, 两者不是一套规则.
      * <p>
      * {@code lookupExisting} 用于"一对一且外键在子表"的场景: 没有主键时先按外键查一下,
      * 查到就把传入的值写到那条已有记录上(此时 {@code _present} 为 null 表示清空所有可写列),
@@ -1029,13 +1025,12 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
      * @param foreignFieldName  需要回写的父实体外键属性(可为空)
      * @param parent            父实体(可为空)
      * @param lookupExisting    无主键时是否先按外键查已有记录
-     * @param enforcePresent    带主键的子实体是否必须提供 {@code _present}(更新路径为 true, 新增路径为 false)
      * @return 落库后的 DO 对象(含主键)
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     default BaseDO persistChild(Object source, Class baseDOClass, Class baseDOMapperClass,
                                 String foreignFieldName, BaseDO parent,
-                                boolean lookupExisting, boolean enforcePresent) {
+                                boolean lookupExisting) {
         if (source == null || baseDOClass == null || baseDOMapperClass == null) {
             return null;
         }
@@ -1074,15 +1069,14 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
             childMapper.insert(targetDO);
         } else {
             List<String> present = presentOf(source);
-            if (sourceHadPk && enforcePresent && (present == null || present.isEmpty())) {
-                // 客户端明确指定了主键: 必须说明要写哪些列
-                throw new ServiceException(500005,
-                        "子实体 " + pk + " 的更新请求需要提供 _present, 用于声明本次要写入的列");
+            Map<String, Object> values;
+            if (sourceHadPk && (present == null || present.isEmpty())) {
+                // 客户端只给了主键: 没声明 _present 就不写任何业务列, 前端多传的字段一并忽略
+                values = new LinkedHashMap<>();
+            } else {
+                // present 为 null 且不属于"只给主键"的情况(一对一传空对象): 语义是清空所有可写列
+                values = columnsToWrite(source, baseDOClass, present);
             }
-            // 新增路径下带主键的子实体只是"引用已有记录": 不改它自己的列, 只补外键
-            Map<String, Object> values = sourceHadPk && !enforcePresent
-                    ? new LinkedHashMap<>()
-                    : columnsToWrite(source, baseDOClass, present);
             if (StringUtils.isNotBlank(foreignFieldName) && parent != null) {
                 // 外键由关系本身决定, 不受子实体 _present 影响
                 values.put(column(foreignFieldName), parent.getPk());
