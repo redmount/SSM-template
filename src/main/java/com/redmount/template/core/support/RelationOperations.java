@@ -952,7 +952,6 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
         boolean sourceHadPk = StringUtils.isNotBlank(sourcePk);
         String pk = sourcePk;
         boolean isNew = !sourceHadPk;
-        boolean matchedByForeign = false;
         if (isNew && lookupExisting && StringUtils.isNotBlank(foreignFieldName) && parent != null) {
             Object existing = childMapper.selectOneByQuery(
                     QueryWrapper.create().eq(column(foreignFieldName), parent.getPk()));
@@ -960,7 +959,6 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
                 pk = existingDO.getPk();
                 targetDO.setPk(pk);
                 isNew = false;
-                matchedByForeign = true;
             }
         }
         if (isNew) {
@@ -974,37 +972,32 @@ public interface RelationOperations<T extends BaseDO> extends ModelServiceSuppor
             childMapper.insert(targetDO);
         } else {
             List<String> present = presentOf(source);
-            Map<String, Object> values;
-            if (sourceHadPk && !enforcePresent) {
-                // 新增路径下带主键的子实体只是"引用已有记录": 校验存在, 但不改它自己的列
-                if (childMapper.selectOneById(pk) == null) {
-                    throw new ServiceException(500004,
-                            "子实体 " + pk + " 在 " + tableName + " 中不存在, 无法挂接");
-                }
-                values = new LinkedHashMap<>();
-            } else {
-                if (sourceHadPk) {
-                    // 客户端明确指定了主键: 必须说明要写哪些列, 且记录必须存在
-                    if (present == null || present.isEmpty()) {
-                        throw new ServiceException(500005,
-                                "子实体 " + pk + " 的更新请求需要提供 _present, 用于声明本次要写入的列");
-                    }
-                    if (childMapper.selectOneById(pk) == null) {
-                        throw new ServiceException(500004,
-                                "子实体 " + pk + " 在 " + tableName + " 中不存在, 无法更新");
-                    }
-                } else if (!matchedByForeign) {
-                    throw new ServiceException(500004,
-                            "子实体 " + pk + " 在 " + tableName + " 中不存在, 无法更新");
-                }
-                values = columnsToWrite(source, baseDOClass, present);
+            if (sourceHadPk && enforcePresent && (present == null || present.isEmpty())) {
+                // 客户端明确指定了主键: 必须说明要写哪些列
+                throw new ServiceException(500005,
+                        "子实体 " + pk + " 的更新请求需要提供 _present, 用于声明本次要写入的列");
             }
+            // 新增路径下带主键的子实体只是"引用已有记录": 不改它自己的列, 只补外键
+            Map<String, Object> values = sourceHadPk && !enforcePresent
+                    ? new LinkedHashMap<>()
+                    : columnsToWrite(source, baseDOClass, present);
             if (StringUtils.isNotBlank(foreignFieldName) && parent != null) {
                 // 外键由关系本身决定, 不受子实体 _present 影响
                 values.put(column(foreignFieldName), parent.getPk());
             }
-            if (!values.isEmpty()) {
-                childMapper.updateColumns(tableName, toItems(values), pk);
+            if (values.isEmpty()) {
+                // 没有任何列要写(多对多的"只传 pk 的引用"): 只能单独查一次确认记录还在
+                if (childMapper.selectOneById(pk) == null) {
+                    throw new ServiceException(500004,
+                            "子实体 " + pk + " 在 " + tableName + " 中不存在, 无法挂接");
+                }
+            } else if (childMapper.updateColumns(tableName, toItems(values), pk) == 0) {
+                // 更新不到行 = 记录不存在或已被逻辑删除, 等价于原来那次 selectOneById 校验,
+                // 但省掉一次往返。这里依赖 MySQL 默认的"匹配行数"语义(useAffectedRows=false):
+                // 列值没变也算命中, 不会把"值相同"误判成"记录不存在"。
+                throw new ServiceException(500004,
+                        "子实体 " + pk + " 在 " + tableName + " 中不存在, 无法更新");
+            } else {
                 targetDO.setUpdated(new Date());
             }
         }

@@ -2,7 +2,7 @@
 # 用法: pwsh -NoProfile -File probe_child_write.ps1
 $ErrorActionPreference = 'Stop'
 $base = 'http://localhost:18801/clazz'
-$log = "$env:TEMP\t52_out.txt"
+$log = (Get-ChildItem "$env:TEMP\t5*_out.txt" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName
 
 function Post-Json([string]$uri, [string]$method, $obj) {
     $json = $obj | ConvertTo-Json -Depth 8 -Compress
